@@ -22,7 +22,7 @@ backgroundColor = "#FFFFFF"
 secondaryBackgroundColor = "#F4F5F2"
 
 [server]
-maxUploadSize = 200
+maxUploadSize = 25
 
 [browser]
 gatherUsageStats = false
