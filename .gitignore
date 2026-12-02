@@ -7,3 +7,8 @@ __pycache__/
 .venv/
 .ipynb_checkpoints/
 scratch/
+
+# Material de trabajo que no se versiona
+referencia_v0.4.1/
+INSTRUCCIONES*.md
+AVANCE_APP.md

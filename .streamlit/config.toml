@@ -1,0 +1,31 @@
+# Tema de la app "Revisa tu declaración" (colores y fuentes de INSTRUCCIONES_APP.md, sección 4)
+
+[theme]
+base = "light"
+primaryColor = "#1B5E47"
+backgroundColor = "#F4F5F2"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#16221E"
+linkColor = "#1B5E47"
+borderColor = "#DCE1D9"
+dataframeHeaderBackgroundColor = "#EEF1EC"
+font = "'IBM Plex Sans':https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&display=swap"
+codeFont = "'IBM Plex Mono':https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&display=swap"
+headingFontWeights = [600, 600, 600, 600, 600, 600]
+headingFontSizes = ["2.25rem", "1.45rem", "1.2rem"]
+baseRadius = "0.5rem"
+showWidgetBorder = true
+chartCategoricalColors = ["#1B5E47", "#C4561A", "#6F9BB8", "#D9A441", "#4E5D57"]
+
+[theme.sidebar]
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#F4F5F2"
+
+[server]
+maxUploadSize = 200
+
+[browser]
+gatherUsageStats = false
+
+[client]
+toolbarMode = "minimal"

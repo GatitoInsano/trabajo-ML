@@ -7,5 +7,9 @@ scipy>=1.14
 joblib>=1.4
 matplotlib>=3.9
 shap>=0.48
-streamlit>=1.50
-altair>=5.0
+streamlit>=1.68
+altair>=6.3
+# PuLP 3.x trae el solver CBC; PuLP 4 ya no lo trae y cambió la API (D24)
+pulp>=3.3.2,<4
+openpyxl>=3.1
+psutil>=7.2

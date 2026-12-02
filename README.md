@@ -3,10 +3,12 @@
 Gian del Valle · Vasco Ordóñez
 Machine Learning y Business Intelligence (4242012) · Universidad de Concepción · 2026-II
 
-> **Estado (v0.5, 02-12-2026):** todo el código está en un solo archivo, `trabajo_ml.py`: ETL
-> (con las reglas de lectura en su sección 1), tabla fuente-año, controles, comparación de
-> modelos, autoencoder, evaluación (incluida la robustez con varias semillas) y simulador. Capa
-> de decisión (mochila) y app final en desarrollo (ver [Historial de versiones](#10-historial-de-versiones)).
+> **Estado (v0.6, 02-12-2026):** la lógica está en `trabajo_ml.py`: ETL (con las reglas de lectura
+> en su sección 1), tabla fuente-año, controles, comparación de modelos, autoencoder, evaluación
+> (incluida la robustez con varias semillas), simulador y, en la sección 10, la herramienta para la
+> empresa (historial, motivos agrupados, controles del archivo y plan de revisión con la mochila).
+> La interfaz es la app en Streamlit `app.py`, "Revisa tu declaración" (sección 6); `pruebas_app.py`
+> la prueba de punta a punta (ver [Historial de versiones](#10-historial-de-versiones)).
 
 ---
 
@@ -82,9 +84,9 @@ tendencias).
 
 ## 3. Pipeline y decisiones
 
-Todo el código está en `trabajo_ml.py`, separado en secciones (`# %%`, se pueden correr como
-celdas en VS Code). Cada comando revisa que exista lo que deja el paso anterior y muestra cuánto
-tardó.
+Todo el código del pipeline está en `trabajo_ml.py`, separado en secciones (`# %%`, se pueden
+correr como celdas en VS Code); la interfaz de la app está en `app.py` (sección 6). Cada comando
+revisa que exista lo que deja el paso anterior y muestra cuánto tardó.
 
 | Paso | Comando | Sección de `trabajo_ml.py` | Qué hace | Salida |
 |---|---|---|---|---|
@@ -119,8 +121,14 @@ tardó.
 | D17 | Agregar el puntaje del autoencoder como variable del boosting | Mejora la validación cruzada de 2024 (criterio fijado de antemano) en 4 de 5 particiones; además aprovecha 2019–2022, que no tienen etiqueta. |
 | D18 | Reglas de lectura en un bloque de diccionarios al inicio de `trabajo_ml.py` (sección 1), fuera de la lógica | Esquemas de columnas, sinónimos, nombres de contaminantes, regiones y tipos de fuente cambian entre años; se editan ahí sin tocar el resto del código. Los sinónimos permiten leer planillas con encabezados distintos. Se descartó el YAML de v0.4.1 para tener un solo archivo de código y una dependencia menos (`pyyaml`); se verificó que los diccionarios son idénticos a `reglas.yaml` y que los 7 años producen la misma tabla fuente-año, salvo redondeo de máquina (sección 9). |
 | D19 | Descubrimiento automático de archivos (reemplaza `config.toml`) | El ETL revisa `data/raw/` y toma el año de cada archivo desde sus datos (la moda de la columna de año), así que el nombre del archivo no importa. Las copias se detectan por SHA-256 y se usa una. El SHA-256 y el año quedan en el manifiesto, para no volver a leer un Excel ya conocido. Si dos archivos distintos son del mismo año, se detiene antes de escribir nada. |
-| D20 | Un solo archivo de código, importable | La app (etapa siguiente) importa `trabajo_ml` y reutiliza la misma limpieza, las mismas variables, el autoencoder y el simulador, sin copiar código. Importarlo no lee datos ni entrena. |
+| D20 | Un solo archivo de código, importable | La app (`app.py`, desde v0.6) importa `trabajo_ml` y reutiliza la misma limpieza, las mismas variables, el autoencoder y el simulador, sin copiar código. Importarlo no lee datos ni entrena. |
 | D21 | Robustez con 5 semillas | Las decisiones D14 y D17 no dependen de la semilla. Con 5 semillas (42, 7, 13, 21, 99) y los hiperparámetros ya elegidos, el boosting supera al random forest en AP de validación cruzada en las 5 (0,909 ± 0,003 contra 0,895 ± 0,004), y boosting + autoencoder supera al boosting solo en 4 de 5 (0,911 ± 0,005) y es el mejor en la prueba 2025 en las 5 (0,900 ± 0,002). La ganancia del autoencoder en validación cruzada es chica (+0,002 en promedio), del orden de la variación entre semillas (sección 5). |
+| D22 | Niveles de riesgo con umbrales de 50% y 15% | Alto (≥ 50%): es más probable que el MMA la corrija a que no. Medio (15–50%): sobre la tasa de corrección de cada año (≈ 9–10%), vale la pena mirarla. Bajo: el resto. Los niveles se muestran siempre con texto, no solo con color. |
+| D23 | Motivos con valores de Shapley exactos por 6 grupos de variables, en vez de SHAP por variable | Con 37 variables correlacionadas, SHAP por variable reparte el efecto de forma arbitraria (por ejemplo, "relación CO/CO₂" aparece subiendo el riesgo aunque su valor sea típico). Con 6 grupos, las 2⁶ = 64 coaliciones se calculan todas: los valores son exactos, no una aproximación por muestreo, y se verifica que base + Σ aportes = riesgo (sección 6). El detalle por variable (SHAP por permutaciones) queda disponible en la app. |
+| D24 | Plan de revisión con la mochila (PuLP y CBC) y horas por tipo de fuente como supuestos editables | Maximiza las correcciones esperadas (Σ riesgo) con horas limitadas, como en la clase de prescriptivo, y se compara con "más CO₂ primero" y "al azar". Las horas por tipo (caldera y horno 2 h, grupo electrógeno 0,5 h, otras 1 h) son supuestos, no datos: la app permite cambiarlas. Para que un año completo (≈ 30.000 fuentes) se resuelva en menos de un segundo, antes de CBC se fijan las fuentes que la relajación lineal ya decide (costos reducidos, exacto). Se usa PuLP 3.x, que trae CBC (PuLP 4 ya no lo trae). |
+| D25 | Historial desde el RETC público, por código de fuente: la empresa sube solo el año que va a declarar | Las variables de historial (corregida el año anterior, cambio de CO₂, años previos…) se arman con la tabla fuente-año de los años anteriores, buscando cada código de fuente y cada ID VU del archivo. Así la empresa no tiene que juntar sus declaraciones pasadas, y se usan las correcciones reales del MMA. Los datos de establecimiento que falten (ID VU, rubro, región…) se completan con el año anterior más reciente de la fuente. |
+| D26 | La lógica en `trabajo_ml.py` (sección 10) y la interfaz en `app.py` | `app.py` solo arma la interfaz; todo lo que calcula (limpieza, historial, riesgo, motivos, controles, plan) se puede probar sin la app (`pruebas_app.py`). La app reutiliza el mismo ETL, las mismas variables y el mismo modelo que el pipeline, sin copiar código. |
+| D27 | Ejemplo anonimizado con formato de planilla de empresa | La declaración 2025 de una empresa real del RETC, con nombre, RUT y establecimientos ficticios, encabezados en español, contaminantes en español, números como texto con coma decimal y un tipo de fuente mal escrito, para que en la demo se vea la limpieza. Se conservan los códigos de fuente y el ID VU, necesarios para el historial: el riesgo que calcula la app para el ejemplo es idéntico al de `scores_2025.parquet`. |
 
 ### Variables (36)
 
@@ -145,12 +153,14 @@ flowchart LR
     D --> F["Modelos §5 y evaluación §7<br/>logística · RF · boosting · MLP"]
     AE --> F
     F --> S["Simulador<br/>trabajo_ml.py §8<br/>riesgo · SHAP · qué pasa si"]
-    F --> G["Decisión<br/>mochila con capacidad"]
-    S --> H["Streamlit<br/>presentación + dashboard"]
-    G --> H
+    S --> T["Herramienta para la empresa<br/>trabajo_ml.py §10<br/>historial · motivos · controles · plan (mochila)"]
+    D -.->|historial| T
+    E2["Declaración de la empresa<br/>xlsx o csv"] -.->|"mismo ETL (§1–2)"| T
+    T --> H["App Streamlit<br/>app.py: Revisa tu declaración + Proyecto"]
 ```
 
-Listo: A a F, autoencoder y simulador. En desarrollo: G y la app final H.
+Todo listo, de A a la app H. La app no escribe en disco: procesa el archivo de la empresa en
+memoria y lee las salidas del pipeline (`data/processed/`, `models/`, `reports/`).
 
 ## 5. Modelos y validación
 
@@ -245,35 +255,79 @@ Promedio ± desviación estándar entre las 5 semillas.
 
 Detalle por semilla en [`reports/robustez_semillas.csv`](reports/robustez_semillas.csv).
 
-## 6. Simulador y decisión
-
-### Simulador "Revisa tu declaración"
+## 6. App: Revisa tu declaración
 
 ```
-python trabajo_ml.py simulador   # ejemplos en consola
+streamlit run app.py                 # abre la app en http://localhost:8501
+python trabajo_ml.py ejemplos        # (re)crea la declaración de ejemplo y la plantilla
+python trabajo_ml.py simulador       # el simulador en consola, sin la app
 ```
 
-Para una fuente, el simulador muestra:
+La app es para **la empresa que declara sus emisiones (o su consultora), antes de enviar la
+declaración al MMA**. La empresa sube su archivo tal como lo tiene; la app lo limpia con el mismo
+ETL del proyecto, busca el historial de cada fuente en el RETC público, calcula el riesgo de que el
+MMA corrija cada fuente, explica por qué y propone qué revisar primero con horas limitadas. La
+lógica está en la sección 10 de `trabajo_ml.py` y la interfaz en `app.py` (D26).
 
-- **Riesgo de corrección** según el modelo final.
-- **Rareza** frente a fuentes del mismo tipo (autoencoder).
-- **Qué empuja el riesgo:** valores SHAP por permutaciones, en unidades que entiende la empresa.
-- **Comparación con fuentes parecidas:** mismo tipo y combustible, con sus valores típicos y
-  percentiles (CO₂, NOx/CO₂, CO/CO₂, MP/CO₂, peso de procesos).
-- **¿Qué pasa si…?:** la empresa cambia un valor y el simulador rehace todas las variables
-  derivadas (relaciones, cambio respecto del año anterior, peso en el establecimiento, rareza)
-  y recalcula el riesgo. Incluye un botón de error de unidades (×1.000 / ÷1.000).
+**Flujo:** sube → revisa el archivo → resultados → detalle de una fuente → plan de revisión.
 
-Ejemplo: una caldera de agua caliente a diésel que declara 15 t/año de CO₂ tiene riesgo 0%. Si la
-misma declaración se hubiera ingresado ×1.000 (un error típico de kg a t), el riesgo sube a 100%.
+| Pantalla | Qué hace |
+|---|---|
+| 1. Subir declaración | Excel o CSV, o la declaración de ejemplo. Indica las columnas mínimas (código de fuente, tipo de fuente, contaminante, emisión declarada) y las recomendadas, y ofrece la plantilla. Si una columna mínima o el año no se reconocen, pide indicarlos. |
+| 2. Revisión del archivo | Filas, fuentes, establecimientos y contaminantes; controles del archivo (alertas primero): filas sin código, emisiones vacías, valores no numéricos, tipos o combustibles que el modelo no conoce, **fuentes que el establecimiento declaró el año anterior y no aparecen** (posible fuente olvidada), nombres traducidos y grafías unificadas. Bitácora de limpieza y columnas reconocidas. |
+| 3. Resultados | Fuentes y % del CO₂ declarado por nivel de riesgo (D22), ranking con riesgo, nivel, motivo principal, tipo, combustible, CO₂ y rareza, con filtros y descarga en CSV. |
+| 4. Detalle de fuente | Riesgo, rareza y si fue corregida el año anterior; **qué empuja el riesgo** (aporte de cada grupo de variables, desde el promedio de las fuentes hasta el riesgo de la fuente); detalle por variable (SHAP); comparación con fuentes del mismo tipo y combustible; **¿qué pasa si…?** con las emisiones de CO₂, NOx, CO y MP y un control de error de unidades (÷ 1.000, × 1.000). |
+| 5. Plan de revisión | Con 4, 8, 12 h u otra cantidad, qué fuentes revisar, comparado con "más CO₂ primero" y "al azar". |
+| Proyecto | Problema e impacto, datos y pipeline, modelos y validación, usuarios y riesgos, con los números leídos de `reports/`, `data/` y este README. |
 
-El prototipo en Streamlit de v0.4.1 no se trasladó a v0.5: la app se construye en la etapa
-siguiente, importando la clase `Simulador` de `trabajo_ml.py`.
+Un interruptor "Modo demo" agrega lo que hizo el MMA con cada fuente, solo para la presentación.
+Para la demo, `http://localhost:8501/resultados?ejemplo=1` abre la app con el ejemplo ya cargado
+(`?fuente=<código>` elige la fuente del detalle y `?demo=1` enciende el modo demo).
 
-### Capa de decisión
+**Historial (D25).** La empresa sube solo el año que va a declarar. Para cada código de fuente y cada
+ID VU del archivo, la app toma de la tabla fuente-año del RETC público las filas de años anteriores,
+las junta con las del archivo y calcula las variables de historial con la misma función del
+pipeline (`historial()`). Los datos de establecimiento que falten se completan con el año anterior
+más reciente de la fuente, y las grafías se llevan a las del RETC público.
 
-*En desarrollo.* Selección de fuentes a revisar con horas de análisis limitadas (problema de la
-mochila), comparación de políticas y valor del modelo frente a reglas simples.
+**Motivos agrupados (D23).** Las 37 variables del modelo final se agrupan en 6: rareza de la
+declaración, cantidades declaradas, correcciones anteriores, cambios frente a años anteriores,
+establecimiento y rubro, y tipo de fuente y combustible. Para cada fuente y cada coalición de grupos
+S (2⁶ = 64), v(S) es el riesgo promedio que da el modelo cuando los grupos de S toman el valor de la
+fuente y los demás el de cada una de 150 fuentes de referencia de 2024 (semilla 42). El aporte de
+cada grupo es su valor de Shapley exacto:
+
+φᵢ = Σ_{S ⊆ N∖{i}} |S|! (6 − |S| − 1)! / 6! · [v(S ∪ {i}) − v(S)]
+
+y se cumple base + Σ φᵢ = riesgo, con base = v(∅), el riesgo promedio de las fuentes de referencia
+(se verifica con tolerancia 10⁻⁹). El motivo principal es el grupo que más sube el riesgo, escrito
+con los números de la fuente ("CO₂ declarado 95 veces lo típico", "Corregida el año anterior",
+"Concentra el 85% del CO₂ del establecimiento"…); con riesgo bajo, "Sin señales de riesgo
+relevantes". En archivos de más de 300 fuentes se calculan para las de riesgo alto y medio (y para
+cualquier fuente al abrir su detalle).
+
+**Plan de revisión (D24).** Problema de la mochila: max Σ pᵢ xᵢ sujeto a Σ hᵢ xᵢ ≤ H, xᵢ ∈ {0, 1},
+con pᵢ el riesgo de la fuente (correcciones esperadas) y hᵢ sus horas de revisión, resuelto con
+PuLP y CBC. Se compara con dos políticas: "más CO₂ primero" (de mayor a menor CO₂ declarado, cada
+fuente que quepa) y "al azar" (valor esperado Σ pᵢ · min(1, H / Σ hᵢ)). Las horas por tipo de fuente
+son supuestos editables: caldera y horno 2 h, grupo electrógeno 0,5 h, otras 1 h. Con el ejemplo y
+8 horas, el plan del modelo cubre el 74% de las correcciones esperadas; por más CO₂, el 58%; al
+azar, el 38%.
+
+**Ejemplo anonimizado (D27).** `ejemplos/declaracion_ejemplo.xlsx` es la declaración 2025 de una
+empresa real del RETC (18 fuentes en 2 establecimientos), con razón social, RUT y establecimientos
+ficticios y con formato de planilla de empresa (encabezados y contaminantes en español, números
+como texto con coma decimal, "-" en los vacíos y un tipo de fuente escrito en minúscula y sin
+tilde). `ejemplos/plantilla.xlsx` trae los mismos encabezados y una hoja de instrucciones. **Prueba
+de punta a punta:** el riesgo que calcula la app para el ejemplo es idéntico al de
+`scores_2025.parquet` (diferencia máxima 0), y también para el archivo completo del MMA 2025
+(30.813 fuentes, diferencia máxima 0): los mismos datos públicos en otro formato dan el mismo
+resultado.
+
+El simulador de la sección 8 de `trabajo_ml.py` (riesgo, rareza, SHAP, comparación con fuentes
+parecidas y "¿qué pasa si…?") es el que usa la pantalla de detalle. Por ejemplo, una caldera de
+agua caliente a diésel que declara 15 t/año de CO₂ tiene riesgo 0%; si la misma declaración se
+hubiera ingresado ×1.000 (un error típico de kg a t), el riesgo sube a 100%.
 
 ## 7. Usuarios y riesgos de datos
 
@@ -293,8 +347,11 @@ mochila), comparación de políticas y valor del modelo frente a reglas simples.
 | Fuga de información futura | Variables solo con información previa; separación temporal; control automático. |
 | El MMA puede cambiar sus reglas | Reentrenar cada año con el pipeline; monitorear la tasa de corrección. |
 | Fuentes nuevas sin historial | Se evalúan por separado; el modelo se apoya en tipo, combustible y tamaño. |
-| Un score de riesgo no es una acusación (los datos identifican a empresas) | El dashboard muestra riesgo y motivo, no "infractores". |
-| Uso indebido: ajustar datos hasta "pasar" la validación | La herramienta se presenta para detectar errores en la declaración, no para evitar la fiscalización; el simulador muestra el motivo del riesgo, no cómo ocultarlo. |
+| Un score de riesgo no es una acusación (los datos identifican a empresas) | La app muestra riesgo y motivo, no "infractores", y avisa en la primera pantalla que el riesgo es una estimación basada en las correcciones de años anteriores, que no es una acusación y que no reemplaza la validación del MMA. |
+| Uso indebido: ajustar datos hasta "pasar" la validación | La herramienta se presenta para detectar errores en la declaración, no para evitar la fiscalización; el simulador muestra el motivo del riesgo, no cómo ocultarlo. El "¿qué pasa si…?" de la app lo dice en pantalla: sirve para detectar errores de digitación o de unidades, no para ajustar la declaración hasta que el riesgo baje. |
+| El archivo de la empresa trae datos propios antes de enviarlos | La app lo procesa en memoria y no lo escribe en disco; el resultado queda en la caché del servidor (máximo 4 archivos, identificados por su SHA-256) solo mientras la app está abierta. |
+| La empresa sube un archivo con otro formato o con errores | Se limpia con el mismo ETL; las columnas que no se reconocen se piden, y los controles del archivo muestran cada problema con su número de filas (filas sin código, emisiones vacías, valores no numéricos, fuentes que faltan respecto del año anterior). |
+| Horas de revisión por tipo de fuente: son supuestos, no datos | Se muestran como supuestos editables en el plan de revisión. |
 
 ## 8. Mantenibilidad
 
@@ -319,7 +376,10 @@ python trabajo_ml.py modelos [--rapido]         # benchmark de los 7 modelos + c
 python trabajo_ml.py autoencoder                # rareza + modelo final
 python trabajo_ml.py evaluar                    # segmentos + confirmación MLP + robustez
 python trabajo_ml.py simulador                  # ejemplos del simulador en consola
+python trabajo_ml.py ejemplos                   # declaración de ejemplo y plantilla para la app
 python trabajo_ml.py todo [--rapido]            # todo lo anterior, en orden
+streamlit run app.py                            # la app, en http://localhost:8501
+python pruebas_app.py [--completo]              # pruebas de la app (--completo: año completo del MMA)
 ```
 
 Tiempos medidos con `python trabajo_ml.py todo` en un portátil Intel Core i5-1035G1 (7,7 GB de
@@ -332,7 +392,11 @@ RAM), limitado a 2 núcleos como la corrida de referencia:
 | `autoencoder` | 2 min 35 s | |
 | `evaluar` | 22 min 37 s | Robustez ≈ 21 min (≈ 4 min por semilla) |
 | `simulador` | 7 s | |
-| `todo` | 67 min 08 s | |
+| `todo` | 67 min 08 s | Medido en v0.5, antes de agregar `ejemplos` |
+| `ejemplos` | 9 s | Crea el ejemplo y la plantilla, y verifica que el riesgo del ejemplo sea el de `scores_2025.parquet` |
+| `streamlit run app.py` | ≈ 2 s en abrir | Procesar el ejemplo: ≈ 6–8 s la primera vez (≈ 5 s son los motivos); después sale de la caché. Memoria: 224 MB con la primera página, 462 MB con el ejemplo procesado |
+| `python pruebas_app.py` | ≈ 1 min | 6 pruebas: de punta a punta, motivos, mapeo manual, plan, app sin navegador y app real |
+| `python pruebas_app.py --completo` | + ≈ 3 min | Además procesa el año completo del MMA 2025 (340.799 filas, 30.813 fuentes): 148–181 s según la carga del equipo, con un pico de ≈ 1,6 GB de RAM al leer el Excel |
 
 El orden importa: `modelos` necesita `data/processed/fuente_anio.parquet` (lo genera `datos`),
 `autoencoder` necesita el boosting y los scores que deja `modelos`, y `evaluar` y `simulador`
@@ -343,7 +407,8 @@ deberían coincidir con los de la sección 5, salvo diferencias mínimas por ver
 número de núcleos.
 
 Los archivos crudos no están en el repositorio (D11): hay que dejarlos en `data/raw/`, con
-cualquier nombre (D19).
+cualquier nombre (D19). La app no los necesita: usa `data/processed/`, `models/`, `reports/` y
+`ejemplos/`.
 
 **Verificación de v0.5 contra v0.4.1.** Se corrió `python trabajo_ml.py todo` con las mismas
 versiones de librerías que v0.4.1 (Python 3.13, pandas 3.0.5, numpy 2.5.3, scikit-learn 1.9.1,
@@ -361,6 +426,13 @@ Solo la regresión logística difiere, en a lo más 0,0006 (AP en establecimient
 2023→2024: 0,6293 contra 0,6299), probablemente porque su optimizador es sensible a ese mismo
 redondeo; queda bajo la tolerancia de 0,002 y `reports/contraste.csv` no marca diferencias.
 
+**Verificación de v0.6.** La app no cambia la lógica de las secciones 0 a 9: solo se agregaron
+sinónimos de encabezados con unidad y "óxidos de azufre" en la sección 1 (no aparecen en los
+archivos del MMA, así que no cambian sus datos) y el comando `ejemplos`. `python trabajo_ml.py
+simulador` da la misma salida que en v0.5, y `python pruebas_app.py --completo` comprueba que el
+riesgo calculado por la app para el ejemplo y para el archivo completo del MMA 2025 es idéntico al
+de `scores_2025.parquet`.
+
 ## 10. Historial de versiones
 
 | Versión | Fecha | Cambios |
@@ -371,6 +443,7 @@ redondeo; queda bajo la tolerancia de 0,002 y `reports/contraste.csv` no marca d
 | v0.4 | 29-11-2026 | Autoencoder (`src/autoencoder.py`) entrenado con 2019–2023 sin etiqueta: detecta correcciones solo (AP 0,435) y mejora al boosting como variable; modelo final boosting + autoencoder (D17). Simulador (`src/simulador.py`): riesgo, rareza, SHAP, comparación con fuentes parecidas y "¿qué pasa si…?", con prototipo en Streamlit (`app/simulador.py`). |
 | v0.4.1 | 02-12-2026 | Reglas de lectura del ETL en `reglas.yaml` (D18), con sinónimos de columnas para planillas con encabezados distintos; se verificó que los parquet no cambian. `src/features.py` separado en pasos (agregar por fuente-año e historial) para poder procesar una declaración nueva; la tabla fuente-año sale idéntica. |
 | v0.5 | 02-12-2026 | Todo el código en un solo archivo importable, `trabajo_ml.py`, con comandos `datos`, `modelos`, `autoencoder`, `evaluar`, `simulador` y `todo` (D20); desaparecen `config.toml`, `reglas.yaml`, `pipeline.py` y `src/`. Reglas de lectura como diccionarios en la sección 1 (D18) y sin `pyyaml`. Descubrimiento automático de archivos: año desde los datos y duplicados por SHA-256 (D19); el manifiesto agrega el esquema detectado. Una sola semilla para todo (también el fondo de SHAP del simulador). Contraste automático con los resultados esperados al final de `modelos`. Prueba de robustez con 5 semillas (D21). Se verificó contra v0.4.1: la tabla fuente-año es idéntica salvo redondeo de máquina (diferencia máxima 1,8e-15) y los modelos reproducen los resultados (contraste sin diferencias mayores a 0,002). |
+| v0.6 | 02-12-2026 | App en Streamlit "Revisa tu declaración" (`app.py`, sección 6): la empresa sube su declaración, la app la limpia con el mismo ETL, busca el historial en el RETC público, calcula riesgo, rareza y motivos, revisa el archivo y propone un plan de revisión; sección "Proyecto" con el problema, los datos, los modelos y los riesgos. Lógica nueva en la sección 10 de `trabajo_ml.py`: `procesar_declaracion`, motivos con valores de Shapley exactos por 6 grupos, controles del archivo y plan con la mochila (PuLP y CBC), más el comando `ejemplos` (declaración de ejemplo anonimizada y plantilla en `ejemplos/`). Pruebas en `pruebas_app.py`: el riesgo de la app es idéntico al del pipeline para el ejemplo y para el año completo 2025. Decisiones D22–D27. Dependencias nuevas: streamlit, altair, pulp (3.x, que trae CBC) y openpyxl. |
 
 ## Referencias
 

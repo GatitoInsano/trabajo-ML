@@ -17,20 +17,22 @@ Uso
     python trabajo_ml.py autoencoder                rareza + modelo final
     python trabajo_ml.py evaluar                    segmentos + confirmación MLP + robustez
     python trabajo_ml.py simulador                  ejemplos del simulador en consola
+    python trabajo_ml.py ejemplos                   declaración de ejemplo y plantilla para la app
     python trabajo_ml.py todo [--rapido]            todo lo anterior, en orden
 
 Orden de ejecución
-    datos -> modelos -> autoencoder -> evaluar (y simulador). Cada comando revisa que exista lo
-    que deja el paso anterior y, si falta, dice qué correr.
+    datos -> modelos -> autoencoder -> evaluar (y simulador, ejemplos). Cada comando revisa que
+    exista lo que deja el paso anterior y, si falta, dice qué correr.
 
 Como módulo
     `import trabajo_ml` no lee datos ni entrena: solo define constantes, funciones y clases. La
-    app (etapa posterior) usa extraer(), transformar(), agregar(), historial(), armonizar_con(),
-    Autoencoder y Simulador.
+    app (app.py) usa la sección 10, que a su vez usa extraer(), transformar(), agregar(),
+    historial(), armonizar_con(), Autoencoder y Simulador.
 
 Secciones (separadas con `# %%`, se pueden correr como celdas en VS Code)
     0. Configuración   1. Reglas de lectura   2. ETL   3. Tabla fuente-año   4. Controles
     5. Modelos   6. Autoencoder   7. Evaluación   8. Simulador   9. Ejecución
+    10. Herramienta para la empresa (lógica de la app)
 """
 from __future__ import annotations
 
@@ -185,11 +187,15 @@ SINONIMOS_POR_COLUMNA = {
     "combustible_1": ["combustible", "combustible principal", "combustible 1"],
     "combustible_2": ["combustible 2", "combustible alternativo"],
     "contaminante": ["contaminante", "parametro", "compuesto", "pollutant"],
-    "em_comb1": ["emision combustible", "emisión combustible primario"],
-    "em_comb2": ["emision combustible 2", "emisión combustible secundario"],
-    "em_proc": ["emision proceso", "emisión de procesos", "emision materia prima"],
+    "em_comb1": ["emision combustible", "emisión combustible primario",
+                 "emisión combustible primario (t)"],
+    "em_comb2": ["emision combustible 2", "emisión combustible secundario",
+                 "emisión combustible secundario (t)"],
+    "em_proc": ["emision proceso", "emisión de procesos", "emision materia prima",
+                "emisión de procesos (t)"],
     "declarado_t": ["emision", "emisión", "emision total", "emisión (t/año)", "toneladas",
-                    "emision declarada", "cantidad (t)"],
+                    "emision declarada", "cantidad (t)", "emisión total (t/año)",
+                    "emisión total (t)"],
     "retc_t": ["emision validada", "emisión validada"],
     "rubro": ["sector", "rubro vu"],
     "region": ["región"],
@@ -232,6 +238,9 @@ CONTAMINANTES_ES_EN = {
     "ch4": "Methane",
     "óxido nitroso": "Nitrous oxide",
     "n2o": "Nitrous oxide",
+    # Planillas de empresa (v0.6): no aparecen en los archivos del MMA, así que no cambian sus datos
+    "óxidos de azufre (sox)": "Sulfur oxides (SOx)",
+    "óxidos de azufre": "Sulfur oxides (SOx)",
 }
 CONTAMINANTES_CANONICOS = [
     "Carbon monoxide", "Mercury", "Carbon dioxide", "Benzene", "Nitrogen oxides (NOx)",
@@ -1800,6 +1809,7 @@ PASOS = {
     "autoencoder": "rareza + modelo final",
     "evaluar": "segmentos + confirmación MLP + robustez",
     "simulador": "ejemplos del simulador en consola",
+    "ejemplos": "declaración de ejemplo y plantilla para la app (+ prueba de punta a punta)",
 }
 _SALIDAS_AUTOENCODER = [DIR_MODELOS / "autoencoder.joblib", DIR_MODELOS / "modelo_final.joblib",
                         DIR_PROC / "anomalia.parquet", DIR_MODELOS / "meta.json"]
@@ -1810,6 +1820,7 @@ REQUISITOS = {
                                 DIR_PROC / "scores_2025.parquet"]),
     "evaluar": ("autoencoder", _SALIDAS_AUTOENCODER),
     "simulador": ("autoencoder", _SALIDAS_AUTOENCODER),
+    "ejemplos": ("autoencoder", _SALIDAS_AUTOENCODER + [DIR_PROC / "scores_2025.parquet"]),
 }
 
 
@@ -1842,7 +1853,7 @@ def main(argv: list[str] | None = None) -> None:
         p = sub.add_parser(comando, help=ayuda)
         p.add_argument("--rapido", action="store_true",
                        help="menos combinaciones de hiperparámetros, para probar el código")
-    for comando in ("autoencoder", "evaluar", "simulador"):
+    for comando in ("autoencoder", "evaluar", "simulador", "ejemplos"):
         sub.add_parser(comando, help=PASOS[comando])
     args = ap.parse_args(argv)
 
@@ -1873,6 +1884,8 @@ def main(argv: list[str] | None = None) -> None:
             robustez_semillas()
         elif paso == "simulador":
             ejemplos()
+        elif paso == "ejemplos":
+            crear_ejemplos()
         tiempos[paso] = time.time() - t
         print(f"\n⏱ {paso}: {duracion(tiempos[paso])}", flush=True)
     if len(tiempos) > 1:
@@ -1880,6 +1893,890 @@ def main(argv: list[str] | None = None) -> None:
               + f" | total {duracion(sum(tiempos.values()))}")
 
 
+# %% 10. Herramienta para la empresa
+# Lógica de la app "Revisa tu declaración" (app.py solo arma la interfaz y llama a estas
+# funciones, así que todo se puede probar sin la app: pruebas_app.py).
+#
+# La empresa (o su consultora) sube su declaración anual tal como la tiene, antes de enviarla:
+#   procesar_declaracion()  la limpia con el mismo ETL (sección 2), completa y arma el historial
+#                           de cada fuente con la tabla fuente-año del RETC público (sección 3),
+#                           calcula la rareza (sección 6) y el riesgo con el modelo final, explica
+#                           el riesgo y revisa el archivo (controles)
+#   motivos_agrupados()     motivos del riesgo: valores de Shapley exactos por 6 grupos de variables
+#   plan_revision()         qué revisar primero con horas limitadas (mochila, clase de prescriptivo)
+#                           frente a "más CO₂ primero" y "al azar"
+#   crear_ejemplos()        declaración de ejemplo anonimizada y plantilla, en ejemplos/
+
+from dataclasses import dataclass, field  # noqa: E402
+from math import factorial  # noqa: E402
+
+UMBRAL_ALTO = 0.50          # riesgo ≥ 50%: alto
+UMBRAL_MEDIO = 0.15         # 15% ≤ riesgo < 50%: medio; bajo si es menor
+HORAS_POR_TIPO = {"Caldera": 2.0, "Horno": 2.0, "Grupo Electrógeno": 0.5}  # por prefijo
+HORAS_OTRAS = 1.0           # cualquier otro tipo de fuente
+N_FONDO = 150               # fuentes de referencia para los motivos (año ANIO_TRAIN, SEMILLA)
+MAX_MOTIVOS = 300           # con archivos más grandes, motivos solo para riesgo alto y medio
+DIR_EJEMPLOS = RAIZ / "ejemplos"
+EMPRESA_EJEMPLO = "IDEAL S.A."   # empresa del RETC 2025 que se anonimiza para el ejemplo
+
+NIVELES = ["Alto", "Medio", "Bajo"]
+SIN_SENALES = "Sin señales de riesgo relevantes"
+# Columnas que se completan desde el RETC público cuando faltan en el archivo
+COLS_ESTABLECIMIENTO = ["id_vu", "establecimiento", "razon_social", "rubro", "region"]
+
+# Grupos de variables para explicar el riesgo (deben cubrir exactamente las del modelo final)
+GRUPOS = {
+    "Rareza de la declaración": ["ae_log_error"],
+    "Cantidades declaradas": [
+        "log_co2", "log_co", "log_nox", "log_so2", "log_mp", "log_mp10", "log_mp25",
+        "log_benceno", "log_ch4", "ratio_co_co2", "ratio_nox_co2", "ratio_so2_co2",
+        "ratio_mp_co2", "share_procesos", "tiene_procesos", "share_comb2", "tiene_comb2",
+        "co2_cero", "n_contaminantes"],
+    "Correcciones anteriores": ["corregida_prev", "n_corr_previas", "n_etiq_previas",
+                                "est_corregido_prev"],
+    "Cambios frente a años anteriores": ["presente_prev", "anios_previos", "fuente_nueva",
+                                         "cambio_log_co2", "cambio_combustible", "desvio_hist_co2"],
+    "Establecimiento y rubro": ["fuentes_establecimiento", "log_co2_establecimiento",
+                                "peso_en_establecimiento", "rubro", "region"],
+    "Tipo de fuente y combustible": ["tipo_fuente", "combustible_1"],
+}
+CLAVE_GRUPO = {"Rareza de la declaración": "rareza", "Cantidades declaradas": "cantidades",
+               "Correcciones anteriores": "correcciones",
+               "Cambios frente a años anteriores": "cambios",
+               "Establecimiento y rubro": "establecimiento",
+               "Tipo de fuente y combustible": "tipo"}
+
+# Nombres de las columnas del esquema común, para la interfaz
+ETIQUETAS_COLUMNAS = {
+    "anio": "Año", "fuente": "Código de fuente", "tipo_fuente": "Tipo de fuente",
+    "contaminante": "Contaminante", "declarado_t": "Emisión declarada (t/año)",
+    "id_vu": "ID VU del establecimiento", "establecimiento": "Establecimiento",
+    "razon_social": "Razón social", "rut": "RUT", "combustible_1": "Combustible principal",
+    "combustible_2": "Combustible secundario", "em_comb1": "Emisión del combustible principal (t)",
+    "em_comb2": "Emisión del combustible secundario (t)", "em_proc": "Emisión de procesos (t)",
+    "rubro": "Rubro", "region": "Región", "comuna": "Comuna", "retc_t": "Emisión validada (t)",
+    "origen": "Origen del dato", "provincia": "Provincia", "lat": "Latitud", "lon": "Longitud",
+}
+DESCRIPCION_ESQUEMA = {"sinonimos": "planilla propia (columnas reconocidas por su nombre)",
+                       "manual": "planilla propia (columnas indicadas a mano)"}
+
+
+# ---------------------------------------------------------------- formato chileno
+def numero_cl(x, decimales: int = 0) -> str:
+    """Miles con punto y decimales con coma: 1333.5 -> '1.334' o '1.333,5'."""
+    if x is None or pd.isna(x):
+        return "—"
+    return f"{float(x):,.{decimales}f}".replace(",", "_").replace(".", ",").replace("_", ".")
+
+
+def pct_cl(x, decimales: int = 0) -> str:
+    return "—" if x is None or pd.isna(x) else numero_cl(100 * float(x), decimales) + "%"
+
+
+def toneladas_cl(x) -> str:
+    """Toneladas con decimales según el tamaño: 1.333 t · 12,5 t · 0,54 t · 0,0021 t."""
+    if x is None or pd.isna(x):
+        return "—"
+    a = abs(float(x))
+    if a >= 100 or a == 0:
+        d = 0
+    elif a >= 10:
+        d = 1
+    elif a >= 1:
+        d = 2
+    else:
+        d = min(8, int(-np.floor(np.log10(a))) + 1)   # dos cifras significativas
+    return numero_cl(x, d) + " t"
+
+
+def veces_cl(r: float) -> str:
+    return numero_cl(r, 0 if r >= 10 else 1)
+
+
+def _n(palabra: str, n: int, plural: str | None = None) -> str:
+    """'1 fuente', '3 fuentes' (con miles en formato chileno)."""
+    return f"{numero_cl(n)} {palabra if n == 1 else (plural or palabra + 's')}"
+
+
+def nivel_de(riesgo) -> np.ndarray:
+    r = np.asarray(riesgo, dtype=float)
+    return np.select([r >= UMBRAL_ALTO, r >= UMBRAL_MEDIO], NIVELES[:2], NIVELES[2])
+
+
+def horas_revision(tipos: pd.Series, horas_por_tipo: dict | None = None,
+                   horas_otras: float | None = None) -> pd.Series:
+    """Horas de revisión de cada fuente según el prefijo de su tipo (supuestos editables)."""
+    hpt = HORAS_POR_TIPO if horas_por_tipo is None else horas_por_tipo
+    otras = HORAS_OTRAS if horas_otras is None else horas_otras
+    prefijos = [(clave(p), float(h)) for p, h in hpt.items()]
+
+    def h(tipo):
+        k = clave(tipo) if pd.notna(tipo) else ""
+        return next((v for p, v in prefijos if k.startswith(p)), float(otras))
+    return tipos.map(h).astype(float)
+
+
+# ---------------------------------------------------------------- procesar la declaración
+@dataclass
+class Resultado:
+    """Lo que devuelve procesar_declaracion()."""
+    anio: int
+    nombre: str
+    sha256: str
+    esquema: str
+    mapa_columnas: dict          # columna del archivo -> columna común
+    filas: pd.DataFrame          # salida del ETL: una fila por fuente × contaminante
+    bitacora: pd.DataFrame       # cada decisión de limpieza, con su número de filas
+    fuentes: pd.DataFrame        # una fila por fuente: variables, riesgo, nivel, rareza, motivos, horas
+    controles: list              # [{estado: ok|info|alerta, titulo, detalle, n}]
+    tiempos: dict                # segundos por etapa
+    filas_leidas: int = 0
+    columnas_archivo: list = field(default_factory=list)
+
+
+def _contaminantes_traducidos(crudo: pd.DataFrame, mapa: dict) -> dict[str, str]:
+    """Nombres de contaminante del archivo que el ETL lleva a otro nombre canónico."""
+    col = next((k for k, v in mapa.items() if v == "contaminante"), None)
+    if col is None:
+        return {}
+    nombres = limpiar_texto(pd.Series(crudo[col].unique())).dropna()
+    return {o: CONTAMINANTES[clave(o)] for o in nombres
+            if clave(o) in CONTAMINANTES and CONTAMINANTES[clave(o)] != o}
+
+
+def procesar_declaracion(datos, nombre: str, mapa: dict | None = None, anio: int | None = None,
+                         sim: "Simulador | None" = None) -> Resultado:
+    """Revisa la declaración anual de una empresa antes de enviarla al MMA.
+
+    datos: bytes del archivo (xlsx o csv) y nombre: su nombre (para saber el formato).
+    mapa, anio: columnas (original -> común) y año indicados a mano, cuando el archivo no los
+        trae o no se reconocen: la primera llamada levanta ColumnasFaltantes y la app vuelve a
+        llamar con ellos.
+    sim: Simulador ya cargado (la app lo comparte); si es None, se carga uno.
+    """
+    tiempos: dict[str, float] = {}
+    reloj = [time.perf_counter()]
+
+    def etapa(nombre_etapa: str) -> None:
+        ahora = time.perf_counter()
+        tiempos[nombre_etapa] = ahora - reloj[0]
+        reloj[0] = ahora
+
+    sim = sim if sim is not None else Simulador()
+    ref = sim.datos                                  # tabla fuente-año del RETC público
+    log = Bitacora(eco=False)
+
+    # 1. Leer y limpiar con el ETL del proyecto
+    crudo, meta = extraer(datos, nombre)
+    filas_leidas, columnas = len(crudo), [str(c) for c in crudo.columns]
+    if mapa is None:
+        esquema, mapa_usado = mapear_columnas(list(crudo.columns))
+    else:
+        esquema, mapa_usado = "manual", {k: v for k, v in mapa.items() if k in crudo.columns and v}
+    traducidos = _contaminantes_traducidos(crudo, mapa_usado) if "contaminante" in mapa_usado.values() else {}
+    etapa("Leyendo el archivo")
+    try:
+        filas = transformar(crudo, anio, log, mapa)
+    except ColumnasFaltantes as e:
+        if anio is None and "anio" not in e.faltan and "anio" not in e.mapa.values():
+            e.faltan.append("anio")      # así la app pide todo de una vez
+        raise
+    del crudo
+    if filas.empty:
+        raise ValueError("El archivo no tiene filas con contaminante: no hay nada que evaluar.")
+    anio = int(filas["anio"].iloc[0])
+    m_prev = (ref["anio"] < anio).to_numpy()
+
+    # 2. Completar datos de establecimiento con el año anterior más reciente de cada fuente
+    ultimo = (ref.loc[m_prev & ref["fuente"].isin(filas["fuente"].dropna().unique()).to_numpy(),
+                      ["anio", "fuente"] + COLS_ESTABLECIMIENTO]
+              .sort_values("anio", kind="stable").drop_duplicates("fuente", keep="last")
+              .set_index("fuente"))
+    completados, fuentes_completadas, celdas = 0, set(), 0
+    for c in COLS_ESTABLECIMIENTO:
+        falta = filas[c].isna() & filas["fuente"].isin(ultimo.index)
+        if not falta.any():
+            continue
+        nuevo = filas.loc[falta, "fuente"].map(ultimo[c]).dropna()
+        if nuevo.empty:
+            continue
+        filas.loc[nuevo.index, c] = nuevo.to_numpy()
+        celdas += len(nuevo)
+        completadas_c = set(filas.loc[nuevo.index, "fuente"])
+        completados += len(completadas_c)
+        fuentes_completadas |= completadas_c
+    if celdas:
+        log(anio, "completado_retc", celdas,
+            f"{completados} datos de establecimiento ({len(fuentes_completadas)} fuentes) "
+            "completados con el año anterior más reciente de la fuente en el RETC público.")
+    sin_id = filas["id_vu"].isna()
+    fuentes_sin_id = int(filas.loc[sin_id, "fuente"].nunique())
+    if sin_id.any():
+        nombres = filas.loc[sin_id, "establecimiento"]
+        provisorio = {n: -(i + 2) for i, n in enumerate(sorted(nombres.dropna().unique()))}
+        filas.loc[sin_id, "id_vu"] = nombres.map(provisorio).astype("Float64").fillna(-1).astype("Int64").to_numpy()
+        log(anio, "id_vu_provisorio", sin_id.sum(),
+            f"{fuentes_sin_id} fuentes sin ID VU: identificador negativo por nombre de "
+            "establecimiento (−1 si tampoco hay nombre).")
+
+    # 3. Unificar grafías con las del RETC público
+    grafias: list[tuple[str, str, str]] = []
+    for c in CATEGORICAS:
+        valores = pd.Series(filas[c].dropna().unique(), dtype="string")
+        if valores.empty:
+            continue
+        nuevos = armonizar_con(valores, ref[c])
+        cambio = {o: n for o, n in zip(valores, nuevos) if pd.notna(n) and o != n}
+        if cambio:
+            n_filas = int(filas[c].isin(list(cambio)).sum())
+            filas[c] = filas[c].replace(cambio)
+            grafias += [(c, o, n) for o, n in cambio.items()]
+            log(anio, f"grafia_{c}", n_filas, "Grafía llevada a la del RETC público: "
+                + "; ".join(f"«{o}» → «{n}»" for o, n in cambio.items()))
+
+    # 4. Fuentes sin código: no se pueden evaluar ni buscar en el historial
+    sin_codigo = filas["fuente"].isna()
+    if sin_codigo.any():
+        log(anio, "fuente_sin_codigo_descartada", sin_codigo.sum(),
+            "Filas sin código de fuente: no se evalúan.")
+    validas = filas[~sin_codigo]
+    if validas.empty:
+        raise ValueError("Ninguna fila tiene código de fuente: no hay fuentes que evaluar.")
+    etapa("Limpiando")
+
+    # 5–6. Variables del año e historial (años anteriores de la fuente y de su establecimiento)
+    del_anio = agregar(validas)
+    ids = [int(i) for i in del_anio["id_vu"].dropna().unique() if i >= 0]
+    m_hist = m_prev & (ref["fuente"].isin(del_anio["fuente"]) | ref["id_vu"].isin(ids)).to_numpy()
+    previo = ref.loc[m_hist, [c for c in del_anio.columns if c in ref.columns]]
+    fuentes = historial(pd.concat([previo, del_anio], ignore_index=True))
+    fuentes = fuentes[fuentes["anio"] == anio].reset_index(drop=True)
+    etapa("Buscando historial")
+
+    # 7–9. Rareza (autoencoder), riesgo (modelo final) y nivel
+    err = sim.ae.error(fuentes)
+    fuentes["ae_error"] = err
+    fuentes["ae_log_error"] = np.log10(err + 1e-6)
+    fuentes["ae_percentil_tipo"] = sim.ae.percentil(fuentes, err)
+    fuentes["riesgo"] = sim.modelo.predict_proba(sim._tipar(fuentes[sim.num + sim.cat]))[:, 1]
+    fuentes["nivel"] = nivel_de(fuentes["riesgo"])
+    etapa("Calculando riesgo")
+
+    # 10. Motivos agrupados (todas o, en archivos grandes, las de riesgo alto y medio)
+    if len(fuentes) <= MAX_MOTIVOS:
+        elegidas = fuentes.index
+    else:
+        elegidas = (fuentes[fuentes["nivel"] != "Bajo"].sort_values("riesgo", ascending=False)
+                    .index[:MAX_MOTIVOS])
+    fuentes = fuentes.join(motivos_agrupados(fuentes.loc[elegidas], sim))
+    fuentes["motivo"] = fuentes["motivo"].fillna("—")
+
+    # 11. Horas de revisión y 12. lo que hizo el MMA (solo para el modo demo)
+    fuentes["horas"] = horas_revision(fuentes["tipo_fuente"])
+    if filas["retc_t"].notna().any():
+        fuentes["corregida_mma"] = fuentes["y"].astype(float)
+    else:
+        publicado = (ref.loc[(ref["anio"] == anio).to_numpy(), ["fuente", "y"]]
+                     .drop_duplicates("fuente").set_index("fuente")["y"])
+        fuentes["corregida_mma"] = fuentes["fuente"].map(publicado).astype(float)
+    fuentes = fuentes.sort_values("riesgo", ascending=False, kind="stable").reset_index(drop=True)
+    etapa("Explicando")
+
+    # 13. Controles del archivo
+    bitacora = log.tabla()
+    controles = _controles(anio=anio, esquema=esquema, filas_leidas=filas_leidas,
+                           mapa=mapa_usado, bitacora=bitacora, fuentes=fuentes, ref=ref, sim=sim,
+                           traducidos=traducidos, grafias=grafias, completados=completados,
+                           n_completadas=len(fuentes_completadas), fuentes_sin_id=fuentes_sin_id)
+    return Resultado(anio=anio, nombre=nombre, sha256=meta["sha256"], esquema=esquema,
+                     mapa_columnas=mapa_usado, filas=filas, bitacora=bitacora, fuentes=fuentes,
+                     controles=controles, tiempos=tiempos, filas_leidas=filas_leidas,
+                     columnas_archivo=columnas)
+
+
+def _controles(*, anio, esquema, filas_leidas, mapa, bitacora, fuentes, ref, sim, traducidos,
+               grafias, completados, n_completadas, fuentes_sin_id) -> list[dict]:
+    """Controles del archivo, con números reales: ok, info y alertas."""
+    salida: list[dict] = []
+
+    def control(estado, titulo, detalle="", n=None):
+        salida.append({"estado": estado, "titulo": titulo, "detalle": detalle, "n": n})
+
+    pasos = bitacora.groupby("paso")["filas"].sum()
+    n_paso = lambda p: int(pasos.get(p, 0))  # noqa: E731
+    n = len(fuentes)
+
+    # ✓ ok
+    desc = ESQUEMAS[esquema]["descripcion"] if esquema in ESQUEMAS else DESCRIPCION_ESQUEMA.get(esquema, esquema)
+    control("ok", f"Archivo leído: {numero_cl(filas_leidas)} filas, esquema «{esquema}»", desc, filas_leidas)
+    recomendadas = [c for c in RECOMENDADAS if c in mapa.values()]
+    faltan_rec = [ETIQUETAS_COLUMNAS.get(c, c) for c in RECOMENDADAS if c not in mapa.values() and c != "anio"]
+    control("ok", "Se reconocieron las columnas mínimas",
+            "Código de fuente, tipo de fuente, contaminante y emisión declarada; además "
+            f"{len(recomendadas)} de {len(RECOMENDADAS)} columnas recomendadas"
+            + (f" (no vienen: {', '.join(faltan_rec)})." if faltan_rec else "."), len(MINIMAS))
+
+    # ℹ info
+    if traducidos:
+        control("info", f"Se tradujo {_n('nombre', len(traducidos))} de contaminantes"
+                if len(traducidos) == 1 else f"Se tradujeron {len(traducidos)} nombres de contaminantes",
+                "; ".join(f"«{o}» → {c}" for o, c in list(traducidos.items())[:8])
+                + ("…" if len(traducidos) > 8 else ""), len(traducidos))
+    renombres = n_paso("renombre_region") + n_paso("renombre_tipo_fuente")
+    if grafias or renombres:
+        detalle = "; ".join(f"«{o}» → «{nv}»" for _, o, nv in grafias[:8])
+        if renombres:
+            detalle += (" · " if detalle else "") + f"{renombres} filas con nombres antiguos de región o tipo de fuente"
+        k = len(grafias) or renombres
+        control("info", f"Se {'unificó' if k == 1 else 'unificaron'} {_n('grafía', k)} de tipo de "
+                "fuente, combustible, rubro o región", detalle, k)
+    previas = int((fuentes["presente_prev"] == 1).sum())
+    nuevas = int((fuentes["fuente_nueva"] == 1).sum())
+    volvieron = n - previas - nuevas
+    control("info", f"{numero_cl(previas)} de {_n('fuente', n)} "
+            f"{'declaró' if previas == 1 else 'declararon'} el año anterior; "
+            f"{numero_cl(nuevas)} {'es nueva' if nuevas == 1 else 'son nuevas'}",
+            "El historial se busca por código de fuente en el RETC público"
+            + (f"; {_n('fuente', volvieron)} no {'declaró' if volvieron == 1 else 'declararon'} "
+               "el año anterior pero sí antes." if volvieron else "."),
+            previas)
+    if completados:
+        control("info", f"Se {'completó' if completados == 1 else 'completaron'} "
+                f"{_n('dato', completados)} de establecimiento desde el RETC público",
+                f"ID VU, establecimiento, razón social, rubro o región de {_n('fuente', n_completadas)}, "
+                "tomados del año anterior más reciente en que aparece cada fuente.", completados)
+    otros = fuentes["declarado_total"].fillna(0) - fuentes["decl_co2"].fillna(0)
+    co2_cero = int(((fuentes["co2_cero"] == 1) & (otros > 0)).sum())
+    if co2_cero:
+        control("info", f"{_n('fuente', co2_cero)} {'declara' if co2_cero == 1 else 'declaran'} CO₂ "
+                "en cero con otros contaminantes mayores que cero",
+                "Puede ser correcto (por ejemplo, fuentes sin combustión), pero conviene revisarlo.", co2_cero)
+    if n_paso("contaminante_nuevo"):
+        det = bitacora.loc[bitacora["paso"] == "contaminante_nuevo", "detalle"].iloc[0]
+        control("info", f"{_n('fila', n_paso('contaminante_nuevo'))} con contaminantes que no se reconocen",
+                det + " No afectan el riesgo.", n_paso("contaminante_nuevo"))
+
+    # ⚠ alertas
+    if n_paso("fuente_sin_codigo"):
+        control("alerta", f"{_n('fila', n_paso('fuente_sin_codigo'))} sin código de fuente (no se evalúan)",
+                "Sin código no se puede buscar el historial de la fuente ni calcular su riesgo.",
+                n_paso("fuente_sin_codigo"))
+    if n_paso("declarado_nulo"):
+        control("alerta", f"{_n('fila', n_paso('declarado_nulo'))} con emisión declarada vacía",
+                "Se tratan como sin dato.", n_paso("declarado_nulo"))
+    invalidos = int(sum(v for k, v in pasos.items() if k.startswith(("numero_invalido", "entero_invalido"))))
+    if invalidos:
+        control("alerta", f"{_n('valor', invalidos, 'valores')} no "
+                f"{'numérico convertido' if invalidos == 1 else 'numéricos convertidos'} a vacío",
+                "Revisa que las emisiones sean números (se acepta coma o punto decimal, sin "
+                "separador de miles).", invalidos)
+    if n_paso("sin_contaminante"):
+        control("alerta", f"{_n('fila', n_paso('sin_contaminante'))} sin contaminante (se eliminaron)",
+                "", n_paso("sin_contaminante"))
+    if n_paso("anio_distinto"):
+        control("alerta", f"{_n('fila', n_paso('anio_distinto'))} con un año distinto al del archivo ({anio})",
+                "Se evaluaron como del año del archivo.", n_paso("anio_distinto"))
+    if fuentes_sin_id:
+        control("alerta", f"{_n('fuente', fuentes_sin_id)} sin ID VU de establecimiento",
+                "Se agruparon por nombre de establecimiento; las variables del establecimiento "
+                "pueden quedar incompletas.", fuentes_sin_id)
+    categorias = dict(zip(sim.cat, sim.modelo.named_steps["prep"].named_transformers_["cat"].categories_))
+    desconocidos = []
+    for c in ("tipo_fuente", "combustible_1"):
+        conocidos = {str(v) for v in categorias[c] if pd.notna(v)}
+        desconocidos += sorted(set(fuentes[c].dropna().astype(str)) - conocidos)
+    if desconocidos:
+        control("alerta", "Tipos de fuente o combustibles que el modelo no conoce: "
+                + ", ".join(desconocidos[:6]) + ("…" if len(desconocidos) > 6 else ""),
+                "El modelo los trata como un valor sin dato; el riesgo de esas fuentes es menos confiable.",
+                len(desconocidos))
+    ids = [i for i in fuentes["id_vu"].dropna().unique() if i >= 0]
+    anteriores = ref.loc[((ref["anio"] == anio - 1) & ref["id_vu"].isin(ids)).to_numpy(), "fuente"]
+    faltan = sorted(set(anteriores) - set(fuentes["fuente"]))
+    if faltan:
+        control("alerta", (f"1 fuente que el establecimiento declaró el año anterior no aparece"
+                           if len(faltan) == 1 else
+                           f"{numero_cl(len(faltan))} fuentes que el establecimiento declaró el año "
+                           "anterior no aparecen")
+                + " en este archivo: " + ", ".join(faltan[:8]) + ("…" if len(faltan) > 8 else ""),
+                "Puede ser una fuente que se dio de baja o una fuente olvidada.", len(faltan))
+    return salida
+
+
+# ---------------------------------------------------------------- motivos agrupados
+def _verificar_grupos(cols: list[str]) -> None:
+    en_grupos = [v for vs in GRUPOS.values() for v in vs]
+    assert len(en_grupos) == len(set(en_grupos)), "Hay variables repetidas entre grupos"
+    assert sorted(en_grupos) == sorted(cols), (
+        f"Los grupos no cubren exactamente las variables del modelo: sobran "
+        f"{sorted(set(en_grupos) - set(cols))}, faltan {sorted(set(cols) - set(en_grupos))}")
+
+
+def comparar_fuente(sim: "Simulador", fila: pd.Series) -> pd.DataFrame | None:
+    """Simulador.comparar(), o None si la fuente no tiene tipo o combustible para compararla."""
+    if pd.isna(fila.get("tipo_fuente")) or pd.isna(fila.get("combustible_1")):
+        return None
+    return sim.comparar(fila)
+
+
+def _tasas_por_tipo(sim: "Simulador") -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Tasa de corrección de ANIO_TRAIN por tipo y combustible, y por tipo."""
+    r = sim.ref
+    por_tc = r.groupby(["tipo_fuente", "combustible_1"])["y"].agg(["mean", "size"])
+    por_t = r.groupby("tipo_fuente")["y"].agg(["mean", "size"])
+    return por_tc, por_t
+
+
+def _texto_motivo(grupo: str, f: pd.Series, sim: "Simulador", tasas) -> str:
+    """Texto del motivo principal, con los números de la fuente."""
+    if grupo == "Rareza de la declaración":
+        # El modelo usa el error del autoencoder tal cual, así que también se compara con todas
+        # las fuentes; se muestra la comparación que más la distingue.
+        ref_tipo = sim.ae.referencia.get(f["tipo_fuente"] if pd.notna(f["tipo_fuente"]) else "(vacío)")
+        todas = sim.ae.referencia["(todas)"]
+        p_todas = np.searchsorted(todas, f["ae_error"]) / len(todas)
+        if ref_tipo is not None and len(ref_tipo) >= 30 and f["ae_percentil_tipo"] >= p_todas:
+            p, de = f["ae_percentil_tipo"], f"de las fuentes tipo {f['tipo_fuente']}"
+        else:
+            p, de = p_todas, "de todas las fuentes"
+        return f"Declaración más rara que el {min(int(np.floor(100 * p)), 99)}% {de}"
+    if grupo == "Cantidades declaradas":
+        cortos = {"CO₂ declarado (t/año)": "CO₂ declarado", "NOx / CO₂ (kg por t)": "NOx/CO₂",
+                  "CO / CO₂ (kg por t)": "CO/CO₂", "MP / CO₂ (kg por t)": "MP/CO₂"}
+        mejor = None
+        comp = comparar_fuente(sim, f)
+        for _, c in (comp.iterrows() if comp is not None else []):
+            if c["indicador"] not in cortos:
+                continue
+            v, tip = c["tu_fuente"], c["típico (mediana)"]
+            if pd.notna(v) and pd.notna(tip) and v > 0 and tip > 0:
+                d = abs(np.log(v / tip))
+                if mejor is None or d > mejor[0]:
+                    mejor = (d, cortos[c["indicador"]], v / tip)
+        if mejor is not None and mejor[0] >= np.log(1.5):
+            _, nombre, r = mejor
+            return (f"{nombre} {veces_cl(r)} veces lo típico" if r >= 1
+                    else f"{nombre} {veces_cl(1 / r)} veces menor que lo típico")
+        if f.get("co2_cero") == 1:
+            return "CO₂ declarado en cero"
+        if f.get("tiene_procesos") == 1 and pd.notna(f.get("share_procesos")):
+            return f"Emisiones de procesos: {pct_cl(f['share_procesos'])} del total declarado"
+        return "Cantidades declaradas poco habituales para su tipo y combustible"
+    if grupo == "Correcciones anteriores":
+        if f.get("corregida_prev") == 1:
+            return "Corregida el año anterior"
+        if f.get("est_corregido_prev") == 1:
+            return "Establecimiento con correcciones el año anterior"
+        n = int(f.get("n_corr_previas") or 0)
+        if n > 0:
+            return f"{n} {'corrección' if n == 1 else 'correcciones'} en años anteriores"
+        if not f.get("n_etiq_previas"):
+            return "Sin años anteriores validados por el MMA"
+        return "Historial de correcciones del establecimiento"
+    if grupo == "Cambios frente a años anteriores":
+        if f.get("fuente_nueva") == 1:
+            return "Fuente nueva, sin historial"
+        r = None
+        if pd.notna(f.get("cambio_log_co2")):
+            antes = np.expm1(f["log_co2"] - f["cambio_log_co2"])
+            ahora = np.expm1(f["log_co2"])
+            r = ahora / antes if antes > 0 else None
+        if r is not None and (r >= 2 or r <= 0.5):
+            return (f"CO₂ ×{veces_cl(r)} respecto del año anterior" if r >= 1
+                    else f"CO₂ ÷{veces_cl(1 / r)} respecto del año anterior")
+        if f.get("cambio_combustible") == 1:
+            return "Cambió de combustible"
+        if f.get("presente_prev") == 0:
+            return "No declaró el año anterior"
+        if pd.notna(f.get("desvio_hist_co2")) and abs(f["desvio_hist_co2"]) >= np.log(2):
+            q = np.exp(f["desvio_hist_co2"])
+            return (f"CO₂ ×{veces_cl(q)} respecto de su historia" if q >= 1
+                    else f"CO₂ ÷{veces_cl(1 / q)} respecto de su historia")
+        if r is not None:
+            return f"CO₂ ×{veces_cl(r)} respecto del año anterior"
+        return "Cambios frente a años anteriores"
+    if grupo == "Establecimiento y rubro":
+        n = int(f.get("fuentes_establecimiento") or 0)
+        peso = f.get("peso_en_establecimiento")
+        if n > 1 and pd.notna(peso) and peso >= 0.3:
+            return f"Concentra el {pct_cl(peso)} del CO₂ del establecimiento"
+        if n == 1:
+            return "Única fuente del establecimiento"
+        return f"Establecimiento con {n} fuentes, rubro {f.get('rubro')}"
+    if grupo == "Tipo de fuente y combustible":
+        por_tc, por_t = tasas
+        t, c = f.get("tipo_fuente"), f.get("combustible_1")
+        if (t, c) in por_tc.index and por_tc.loc[(t, c), "size"] >= 30:
+            return f"{t} con {c}: el {pct_cl(por_tc.loc[(t, c), 'mean'])} se corrigió en {ANIO_TRAIN}"
+        if t in por_t.index:
+            return f"{t}: el {pct_cl(por_t.loc[t, 'mean'])} se corrigió en {ANIO_TRAIN}"
+        return f"Tipo de fuente sin registros en {ANIO_TRAIN}"
+    return grupo
+
+
+def motivos_agrupados(filas_modelo: pd.DataFrame, sim: "Simulador | None" = None) -> pd.DataFrame:
+    """Motivos del riesgo: valores de Shapley exactos sobre 6 grupos de variables.
+
+    Explicar 37 variables una por una confunde (variables correlacionadas se reparten el efecto
+    de forma arbitraria), así que se explica por grupos. Para cada fuente y cada una de las
+    2⁶ = 64 coaliciones de grupos S, v(S) es el promedio, sobre N_FONDO fuentes de ANIO_TRAIN
+    (elegidas con SEMILLA), del riesgo que da el modelo cuando las variables de los grupos en S
+    toman el valor de la fuente y las demás el de la fuente del fondo. El aporte de cada grupo es
+    φᵢ = Σ_{S ⊆ N∖{i}} |S|! (6−|S|−1)! / 6! · [v(S ∪ {i}) − v(S)], y base + Σφᵢ = riesgo, con
+    base = v(∅), el riesgo promedio del fondo.
+
+    filas_modelo: fuentes con las variables del modelo final (y las que usan los textos).
+    Devuelve, con el mismo índice: base, aporte_<grupo> (en probabilidad), grupo_principal (el
+    que más sube el riesgo) y motivo (texto del motivo principal).
+    """
+    sim = sim if sim is not None else Simulador()
+    cols = sim.num + sim.cat
+    _verificar_grupos(cols)
+    nombres = list(GRUPOS)
+    G = len(nombres)
+    salida = pd.DataFrame(index=filas_modelo.index)
+    if filas_modelo.empty:
+        for g in nombres:
+            salida[f"aporte_{CLAVE_GRUPO[g]}"] = pd.Series(dtype=float)
+        return salida.assign(base=pd.Series(dtype=float), grupo_principal=pd.Series(dtype=object),
+                             motivo=pd.Series(dtype=object))
+
+    grupo_de = {v: i for i, g in enumerate(nombres) for v in GRUPOS[g]}
+    col_grupo = np.array([grupo_de[c] for c in cols])
+    coaliciones = np.arange(2 ** G)
+    en_S = ((coaliciones[:, None] >> np.arange(G)[None, :]) & 1).astype(bool)   # (64, 6)
+    de_la_fuente = en_S[:, col_grupo]                                              # (64, 37)
+    tam = en_S.sum(axis=1)
+    peso = np.array([factorial(s) * factorial(G - s - 1) / factorial(G) for s in range(G)])
+
+    # El modelo es prep (codifica categorías) + boosting: se codifica una vez y las coaliciones
+    # se arman sobre la matriz ya codificada (mismo resultado, mucho más rápido)
+    prep, clf = sim.modelo.named_steps["prep"], sim.modelo.named_steps["clf"]
+    fondo = sim.ref.sample(N_FONDO, random_state=SEMILLA)[cols]
+    Zf = prep.transform(sim._tipar(fondo))
+    X = sim._tipar(filas_modelo[cols])
+    Zx = prep.transform(X)
+    riesgo = sim.modelo.predict_proba(X)[:, 1]
+    v = np.empty((len(X), 2 ** G))
+    bloque = 8                                   # 8 fuentes × 64 × 150 filas por predicción
+    for i in range(0, len(X), bloque):
+        zx = Zx[i:i + bloque]
+        A = np.where(de_la_fuente[None, :, None, :], zx[:, None, None, :], Zf[None, None, :, :])
+        p = clf.predict_proba(A.reshape(-1, len(cols)))[:, 1]
+        v[i:i + bloque] = p.reshape(len(zx), 2 ** G, len(Zf)).mean(axis=2)
+    phi = np.zeros((len(X), G))
+    for g in range(G):
+        sin_g = coaliciones[~en_S[:, g]]
+        phi[:, g] = ((v[:, sin_g | (1 << g)] - v[:, sin_g]) * peso[tam[sin_g]]).sum(axis=1)
+    base = v[:, 0]
+    desajuste = np.abs(base + phi.sum(axis=1) - riesgo)
+    if desajuste.max() > 1e-9:
+        raise AssertionError(f"Motivos: base + Σ aportes no da el riesgo (diferencia {desajuste.max():.2e})")
+
+    salida["base"] = base
+    for i, g in enumerate(nombres):
+        salida[f"aporte_{CLAVE_GRUPO[g]}"] = phi[:, i]
+    principal = phi.argmax(axis=1)
+    hay = phi.max(axis=1) > 0
+    salida["grupo_principal"] = [nombres[k] if h else None for k, h in zip(principal, hay)]
+    tasas = _tasas_por_tipo(sim)
+    textos = []
+    for (_, f), k, h, r in zip(filas_modelo.iterrows(), principal, hay, riesgo):
+        textos.append(_texto_motivo(nombres[k], f, sim, tasas) if h and r >= UMBRAL_MEDIO
+                      else SIN_SENALES)
+    salida["motivo"] = textos
+    return salida
+
+
+# ---------------------------------------------------------------- plan de revisión
+def _mochila(p: np.ndarray, h: np.ndarray, H: float, limite_s: int = 20) -> tuple[np.ndarray, str]:
+    """max Σ pᵢxᵢ  s.a.  Σ hᵢxᵢ ≤ H,  xᵢ ∈ {0, 1}, con PuLP y CBC.
+
+    Para que CBC resuelva rápido también un año completo (≈ 30.000 fuentes), antes se fijan las
+    variables que la relajación lineal ya decide (costos reducidos): con λ = pᵢ/hᵢ de la fuente
+    que queda a medias en la relajación, UB su valor y LB el de la solución voraz por pᵢ/hᵢ,
+    toda solución con xⱼ = 1 y pⱼ − λhⱼ < −(UB − LB), o con xⱼ = 0 y pⱼ − λhⱼ > UB − LB, vale
+    menos que LB, así que no es óptima. CBC resuelve el resto (normalmente unas pocas fuentes).
+    """
+    n = len(p)
+    gratis = h <= 0
+    x = gratis.copy()
+    idx = np.flatnonzero(~gratis)
+    if H <= 0 or not len(idx):
+        return x, "sin horas"
+    if h[idx].sum() <= H + 1e-9:
+        x[idx] = True
+        return x, "alcanzan las horas para todas"
+    orden = idx[np.argsort(-p[idx] / h[idx], kind="stable")]
+    acum = np.cumsum(h[orden])
+    b = int(np.searchsorted(acum, H, side="right"))          # primera que no cabe entera
+    lam = p[orden[b]] / h[orden[b]]
+    ub = p[orden[:b]].sum() + (H - (acum[b - 1] if b else 0.0)) * lam
+    voraz = gratis.copy()
+    libre = H
+    for j in orden:
+        if h[j] <= libre + 1e-12:
+            voraz[j] = True
+            libre -= h[j]
+    lb = p[voraz].sum()
+    brecha = ub - lb + 1e-12
+    d = p - lam * h
+    fija1 = ~gratis & (d > brecha)
+    fija0 = ~gratis & (d < -brecha)
+    libres = np.flatnonzero(~gratis & ~fija1 & ~fija0)
+    cap = H - h[fija1].sum()
+    try:
+        import pulp
+        prob = pulp.LpProblem("plan_de_revision", pulp.LpMaximize)
+        xs = {int(j): pulp.LpVariable(f"x_{j}", cat="Binary") for j in libres}
+        prob += pulp.lpSum(float(p[j]) * v for j, v in xs.items())
+        prob += pulp.lpSum(float(h[j]) * v for j, v in xs.items()) <= float(cap)
+        estado = prob.solve(pulp.PULP_CBC_CMD(msg=False, timeLimit=limite_s)) if xs else 1
+        if pulp.LpStatus[estado] != "Optimal":
+            raise RuntimeError(pulp.LpStatus[estado])
+        x = gratis | fija1
+        for j, v in xs.items():
+            if (v.value() or 0) > 0.5:
+                x[j] = True
+        metodo = (f"mochila con PuLP y CBC (óptimo; {len(libres)} de {n} fuentes quedaron para "
+                  "CBC después de fijar las que decide la relajación lineal)")
+    except Exception as e:  # noqa: BLE001
+        x, metodo = voraz, f"orden por riesgo por hora (CBC no resolvió: {e})"
+    if p[x].sum() < lb - 1e-12:            # nunca peor que la solución voraz
+        x, metodo = voraz, "orden por riesgo por hora (mejor que la solución de CBC)"
+    return x, metodo
+
+
+def plan_revision(fuentes: pd.DataFrame, horas: float, horas_por_tipo: dict | None = None,
+                  horas_otras: float | None = None) -> dict:
+    """Qué fuentes revisar con `horas` horas, según tres políticas.
+
+    - Según el modelo: mochila (max Σ riesgo s.a. Σ horas ≤ H), con PuLP y CBC.
+    - Más CO₂ primero: de mayor a menor CO₂ declarado, cada fuente que quepa en lo que queda.
+    - Al azar: valor esperado = Σ riesgo · min(1, H / Σ horas).
+    Las correcciones esperadas cubiertas son Σ riesgo de las fuentes elegidas.
+    """
+    d = fuentes.reset_index(drop=True).copy()
+    if horas_por_tipo is not None or horas_otras is not None or "horas" not in d:
+        d["horas"] = horas_revision(d["tipo_fuente"], horas_por_tipo, horas_otras)
+    p = d["riesgo"].to_numpy(float)
+    h = d["horas"].to_numpy(float)
+    co2 = d["decl_co2"].fillna(0).clip(lower=0).to_numpy(float)
+    H = max(float(horas), 0.0)
+    total_p, total_co2, total_h = p.sum(), co2.sum(), h.clip(min=0).sum()
+
+    def resumen(nombre, elegidas, nota=""):
+        t = d[elegidas].sort_values("riesgo", ascending=False, kind="stable").copy()
+        t["horas_acumuladas"] = t["horas"].cumsum()
+        esperadas, co2_rev = p[elegidas].sum(), co2[elegidas].sum()
+        return {"nombre": nombre, "tabla": t, "n": int(elegidas.sum()), "horas_usadas": float(h[elegidas].sum()),
+                "esperadas": esperadas, "pct": esperadas / total_p if total_p > 0 else np.nan,
+                "co2": co2_rev, "co2_pct": co2_rev / total_co2 if total_co2 > 0 else np.nan, "nota": nota}
+
+    elegidas, metodo = _mochila(p, h, H)
+    modelo = resumen("Según el modelo", elegidas, metodo)
+
+    por_co2 = h <= 0
+    libre = H
+    for j in np.argsort(-co2, kind="stable"):
+        if h[j] > 0 and h[j] <= libre + 1e-12:
+            por_co2[j] = True
+            libre -= h[j]
+    mas_co2 = resumen("Más CO₂ primero", por_co2, "de mayor a menor CO₂ declarado, mientras quepa")
+
+    frac = min(1.0, H / total_h) if total_h > 0 else 1.0
+    azar = {"nombre": "Al azar", "tabla": d.iloc[0:0].assign(horas_acumuladas=[]), "n": None,
+            "horas_usadas": min(H, total_h), "esperadas": total_p * frac,
+            "pct": frac if total_p > 0 else np.nan, "co2": total_co2 * frac,
+            "co2_pct": frac if total_co2 > 0 else np.nan,
+            "nota": "valor esperado de revisar fuentes al azar: Σ riesgo · min(1, H / Σ horas)"}
+    return {"horas": H, "total_esperadas": total_p, "total_co2": total_co2, "total_horas": total_h,
+            "metodo": metodo, "politicas": {"modelo": modelo, "co2": mas_co2, "azar": azar}}
+
+
+# ---------------------------------------------------------------- ejemplo y plantilla
+# Encabezados de la planilla de empresa (distintos a los del MMA) -> columna común
+ENCABEZADOS_EMPRESA = {
+    "Año": "anio", "Código fuente": "fuente", "Tipo de fuente": "tipo_fuente",
+    "Combustible principal": "combustible_1", "Combustible secundario": "combustible_2",
+    "Contaminante": "contaminante", "Emisión combustible primario (t)": "em_comb1",
+    "Emisión combustible secundario (t)": "em_comb2", "Emisión de procesos (t)": "em_proc",
+    "Emisión total (t/año)": "declarado_t", "Establecimiento": "establecimiento", "ID VU": "id_vu",
+    "Razón social": "razon_social", "RUT": "rut", "Rubro": "rubro", "Región": "region",
+    "Comuna": "comuna",
+}
+# Nombres en español de los contaminantes (todos se reconocen con CONTAMINANTES_ES_EN)
+CONTAMINANTES_EJEMPLO = {
+    "Carbon dioxide": "Dióxido de carbono (CO2)", "Carbon monoxide": "Monóxido de carbono",
+    "Nitrogen oxides (NOx)": "NOx", "PM, primary": "Material particulado", "PM10, primary": "MP10",
+    "PM2.5, primary": "MP2,5", "Sulfur dioxide": "Dióxido de azufre (SO2)",
+    "Sulfur oxides (SOx)": "Óxidos de azufre (SOx)", "Benzene": "Benceno", "Toluene": "Tolueno",
+    "Methane": "Metano", "Nitrous oxide": "Óxido nitroso", "Ammonia": "Amoniaco",
+    "Arsenic": "Arsénico", "Lead": "Plomo", "Mercury": "Mercurio",
+    "Volatile organic compounds (VOC)": "Compuestos orgánicos volátiles",
+    "PCDD-F": "Dibenzoparadioxinas policloradas y furanos (PCDD/F)",
+}
+PLANTAS = ["Planta Norte", "Planta Sur", "Planta Oriente", "Planta Poniente", "Planta Centro"]
+INSTRUCCIONES_COLUMNAS = {   # columna -> (obligatoria o recomendada, unidad, qué poner)
+    "Año": ("Recomendada", "—", "Año de las emisiones (por ejemplo, 2025). Si no viene, la app lo pide."),
+    "Código fuente": ("Obligatoria", "—", "Código de la fuente en el RUEA (por ejemplo, CA-OR-12345). "
+                      "Con él se busca el historial de la fuente en el RETC público."),
+    "Tipo de fuente": ("Obligatoria", "—", "Caldera, horno, grupo electrógeno, etc., como en el RUEA."),
+    "Combustible principal": ("Recomendada", "—", "Combustible principal de la fuente."),
+    "Combustible secundario": ("Recomendada", "—", "Combustible secundario, si existe."),
+    "Contaminante": ("Obligatoria", "—", "Nombre del contaminante, en español o en inglés "
+                     "(CO2, NOx, MP10, Material particulado, etc.)."),
+    "Emisión combustible primario (t)": ("Recomendada", "t/año", "Emisión por el combustible principal."),
+    "Emisión combustible secundario (t)": ("Recomendada", "t/año", "Emisión por el combustible secundario."),
+    "Emisión de procesos (t)": ("Recomendada", "t/año", "Emisión por procesos o materia prima."),
+    "Emisión total (t/año)": ("Obligatoria", "t/año", "Emisión declarada del contaminante en la fuente."),
+    "Establecimiento": ("Recomendada", "—", "Nombre del establecimiento."),
+    "ID VU": ("Recomendada", "—", "ID del establecimiento en Ventanilla Única. Si falta, se busca "
+              "con el código de fuente."),
+    "Razón social": ("Recomendada", "—", "Empresa titular."),
+    "RUT": ("Opcional", "—", "RUT de la empresa (no se usa en el cálculo)."),
+    "Rubro": ("Recomendada", "—", "Rubro del establecimiento, como en Ventanilla Única."),
+    "Región": ("Recomendada", "—", "Región del establecimiento."),
+    "Comuna": ("Opcional", "—", "Comuna del establecimiento."),
+}
+
+
+def _texto_numero(v) -> str:
+    """Número como texto con coma decimal y sin notación científica; '-' si está vacío.
+    Es la representación más corta que vuelve exactamente al mismo número."""
+    if v is None or pd.isna(v):
+        return "-"
+    return np.format_float_positional(float(v), unique=True, trim="-").replace(".", ",")
+
+
+def _elegir_empresa(e: pd.DataFrame) -> str:
+    """EMPRESA_EJEMPLO si existe; si no, la que cumpla los criterios de INSTRUCCIONES_APP.md."""
+    if (e["razon_social"] == EMPRESA_EJEMPLO).any():
+        return EMPRESA_EJEMPLO
+    s = pd.read_parquet(DIR_PROC / f"scores_{ANIO_TEST}.parquet", columns=["fuente", "score", "y", "decl_co2"])
+    por = e.dropna(subset=["razon_social"]).drop_duplicates(["razon_social", "fuente"]).merge(s, on="fuente")
+    r = por.groupby("razon_social").agg(fuentes=("fuente", "size"), tipos=("tipo_fuente", "nunique"),
+                                        altas=("score", lambda x: (x > 0.5).sum()),
+                                        corregidas=("y", "sum"), co2=("decl_co2", "sum"))
+    r = r[r["fuentes"].between(10, 20) & (r["tipos"] >= 3) & r["altas"].between(3, 6) & (r["corregidas"] >= 1)]
+    if r.empty:
+        raise SystemExit("No hay una empresa que cumpla los criterios para el ejemplo.")
+    return r["co2"].idxmax()
+
+
+def crear_ejemplos(verificar: bool = True) -> Path:
+    """Deja en ejemplos/ la declaración de ejemplo (empresa real del RETC, anonimizada, con
+    formato de planilla de empresa) y la plantilla vacía. Con verificar=True, comprueba que el
+    riesgo que calcula procesar_declaracion() para el ejemplo sea el mismo de scores_<año>.parquet.
+    """
+    from openpyxl.styles import Font, PatternFill
+    from openpyxl.utils import get_column_letter
+
+    ruta_parquet = DIR_PROC / f"emisiones_{ANIO_TEST}.parquet"
+    if not ruta_parquet.exists():
+        raise SystemExit(f"Falta {ruta_parquet.relative_to(RAIZ).as_posix()}. Corre primero: python trabajo_ml.py datos")
+    e = pd.read_parquet(ruta_parquet)
+    empresa = _elegir_empresa(e)
+    ids = set(e.loc[e["razon_social"] == empresa, "id_vu"].dropna())
+    d = e[e["id_vu"].isin(ids)].copy()          # todas las filas de sus establecimientos
+    del e
+    por_est = d.groupby("id_vu")["fuente"].nunique().sort_values(ascending=False, kind="stable")
+    plantas = {i: (PLANTAS[k] if k < len(PLANTAS) else f"Planta {k + 1}") for k, i in enumerate(por_est.index)}
+
+    # Un tipo de fuente en minúscula y sin tilde, para mostrar la unificación de grafías
+    tipos = d.groupby("tipo_fuente")["fuente"].nunique().sort_values(ascending=False, kind="stable")
+    con_tilde = [t for t in tipos.index if clave(t) != str(t).lower()]
+    deformar = next((t for t in con_tilde if str(t).startswith("Horno")), con_tilde[0] if con_tilde else tipos.index[0])
+    tipo_txt = d["tipo_fuente"].astype(object).where(d["tipo_fuente"] != deformar, clave(deformar))
+
+    ej = pd.DataFrame({
+        "Año": d["anio"].astype(int).to_numpy(),
+        "Código fuente": d["fuente"].astype(object).to_numpy(),
+        "Tipo de fuente": tipo_txt.to_numpy(),
+        "Combustible principal": d["combustible_1"].astype(object).fillna("-").to_numpy(),
+        "Combustible secundario": d["combustible_2"].astype(object).fillna("-").to_numpy(),
+        "Contaminante": d["contaminante"].map(lambda c: CONTAMINANTES_EJEMPLO.get(c, c)).astype(object).to_numpy(),
+        "Emisión combustible primario (t)": d["em_comb1"].map(_texto_numero).to_numpy(),
+        "Emisión combustible secundario (t)": d["em_comb2"].map(_texto_numero).to_numpy(),
+        "Emisión de procesos (t)": d["em_proc"].map(_texto_numero).to_numpy(),
+        "Emisión total (t/año)": d["declarado_t"].map(_texto_numero).to_numpy(),
+        "Establecimiento": d["id_vu"].map(plantas).to_numpy(),
+        "ID VU": d["id_vu"].astype(int).to_numpy(),
+        "Razón social": "Panificadora Ejemplo S.A.",
+        "RUT": "76.000.000-0",
+        "Rubro": d["rubro"].astype(object).to_numpy(),
+        "Región": d["region"].astype(object).to_numpy(),
+        "Comuna": d["comuna"].astype(object).to_numpy(),
+    })
+    assert list(ej.columns) == list(ENCABEZADOS_EMPRESA)
+    for nombre in ej["Contaminante"].unique():   # todos los nombres deben volver al canónico
+        assert CONTAMINANTES.get(clave(nombre), nombre) in CONTAMINANTES_EN, nombre
+
+    DIR_EJEMPLOS.mkdir(exist_ok=True)
+    encabezado = Font(bold=True, color="FFFFFF")
+    relleno = PatternFill("solid", fgColor="1B5E47")
+
+    def dar_formato(hoja, anchos):
+        for k, ancho in enumerate(anchos, 1):
+            hoja.column_dimensions[get_column_letter(k)].width = ancho
+            celda = hoja.cell(row=1, column=k)
+            celda.font, celda.fill = encabezado, relleno
+        hoja.freeze_panes = "A2"
+
+    anchos = [7, 15, 30, 24, 22, 32, 18, 18, 16, 18, 16, 8, 26, 14, 30, 22, 14]
+    ruta_ej = DIR_EJEMPLOS / "declaracion_ejemplo.xlsx"
+    with pd.ExcelWriter(ruta_ej, engine="openpyxl") as w:
+        ej.to_excel(w, sheet_name="Emisiones", index=False)
+        dar_formato(w.sheets["Emisiones"], anchos)
+
+    # Plantilla: mismos encabezados, sin filas, y una hoja con instrucciones
+    sinonimos = {c: [n for n in SINONIMOS_POR_COLUMNA.get(c, []) if clave(n) != clave(k)][:3]
+                 for k, c in ENCABEZADOS_EMPRESA.items()}
+    instr = pd.DataFrame([{"Columna": k, "¿Obligatoria?": o, "Unidad": u, "Qué poner": q,
+                           "Otros nombres aceptados": ", ".join(sinonimos[ENCABEZADOS_EMPRESA[k]]) or "—"}
+                          for k, (o, u, q) in INSTRUCCIONES_COLUMNAS.items()])
+    notas = pd.DataFrame({"Columna": [
+        "Una fila por fuente × contaminante. Emisiones en toneladas por año (t/año).",
+        "Decimales con coma o con punto, sin separador de miles. Celdas vacías o con «-» cuentan como sin dato.",
+        "Los nombres de las columnas pueden variar: la app reconoce los de esta hoja y los del MMA; "
+        "si alguna columna obligatoria no se reconoce, la app pide indicarla.",
+        "El archivo se procesa en memoria y no se guarda.", ""]})
+    ruta_pl = DIR_EJEMPLOS / "plantilla.xlsx"
+    with pd.ExcelWriter(ruta_pl, engine="openpyxl") as w:
+        pd.DataFrame(columns=list(ENCABEZADOS_EMPRESA)).to_excel(w, sheet_name="Emisiones", index=False)
+        dar_formato(w.sheets["Emisiones"], anchos)
+        notas.to_excel(w, sheet_name="Instrucciones", index=False, header=False)
+        instr.to_excel(w, sheet_name="Instrucciones", index=False, startrow=len(notas))
+        hoja = w.sheets["Instrucciones"]
+        for k, ancho in enumerate([34, 14, 8, 70, 50], 1):
+            hoja.column_dimensions[get_column_letter(k)].width = ancho
+            celda = hoja.cell(row=len(notas) + 1, column=k)
+            celda.font, celda.fill = encabezado, relleno
+    print(f"Ejemplo: {ruta_ej.relative_to(RAIZ).as_posix()} ({len(ej)} filas, {d['fuente'].nunique()} "
+          f"fuentes, {len(plantas)} establecimientos; empresa del RETC {ANIO_TEST} anonimizada)")
+    print(f"Plantilla: {ruta_pl.relative_to(RAIZ).as_posix()}")
+
+    if verificar:
+        res = procesar_declaracion(ruta_ej.read_bytes(), ruta_ej.name)
+        comp = verificar_contra_scores(res)
+        dif = comp["diferencia"].abs().max()
+        print(f"Prueba de punta a punta: {len(comp)} fuentes, diferencia máxima con "
+              f"scores_{ANIO_TEST}.parquet = {dif:.1e} "
+              f"({'OK' if dif <= 1e-6 else 'NO CALZA'}); {sum(res.tiempos.values()):.1f} s")
+        if not dif <= 1e-6:
+            raise SystemExit("El riesgo del ejemplo no calza con scores: revisar la sección 10.")
+    return ruta_ej
+
+
+def verificar_contra_scores(res: Resultado) -> pd.DataFrame:
+    """Riesgo de cada fuente del archivo frente a `score` de scores_<año>.parquet."""
+    s = pd.read_parquet(DIR_PROC / f"scores_{ANIO_TEST}.parquet", columns=["fuente", "score"])
+    comp = res.fuentes[["fuente", "riesgo"]].merge(s, on="fuente", how="left")
+    comp["diferencia"] = comp["riesgo"] - comp["score"]
+    return comp
+
+
+# %% Punto de entrada
 if __name__ == "__main__":
     # Se importa a sí mismo para que los modelos guardados apunten a trabajo_ml.Autoencoder y
     # no a __main__.Autoencoder (si no, otros archivos, como la futura app, no podrían cargarlos).
