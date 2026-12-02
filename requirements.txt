@@ -1,15 +1,16 @@
-pandas>=3.0
-numpy>=2.0
-pyarrow>=20
+# Versiones fijas donde importan para cargar los modelos guardados (scikit-learn 1.9.1)
+pandas==3.0.5
+numpy==2.5.3
+pyarrow==26.0.1
 python-calamine>=0.8
-scikit-learn>=1.9
-scipy>=1.14
+scikit-learn==1.9.1
+scipy==1.18.1
 joblib>=1.4
 matplotlib>=3.9
-shap>=0.48
+shap==0.54.1
 streamlit>=1.68
 altair>=6.3
 # PuLP 3.x trae el solver CBC; PuLP 4 ya no lo trae y cambió la API (D24)
-pulp>=3.3.2,<4
+pulp==3.3.2
 openpyxl>=3.1
 psutil>=7.2
