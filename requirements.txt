@@ -2,7 +2,6 @@ pandas>=3.0
 numpy>=2.0
 pyarrow>=20
 python-calamine>=0.8
-pyyaml>=6.0
 scikit-learn>=1.9
 scipy>=1.14
 joblib>=1.4

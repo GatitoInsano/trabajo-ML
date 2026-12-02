@@ -3,9 +3,10 @@
 Gian del Valle · Vasco Ordóñez
 Machine Learning y Business Intelligence (4242012) · Universidad de Concepción · 2026-II
 
-> **Estado (v0.4.1, 02-12-2026):** ETL (con reglas en `reglas.yaml`), tabla fuente-año,
-> controles, comparación de modelos, autoencoder y prototipo del simulador listos. Capa de
-> decisión (mochila) y app final en desarrollo (ver [Historial de versiones](#10-historial-de-versiones)).
+> **Estado (v0.5, 02-12-2026):** todo el código está en un solo archivo, `trabajo_ml.py`: ETL
+> (con las reglas de lectura en su sección 1), tabla fuente-año, controles, comparación de
+> modelos, autoencoder, evaluación (incluida la robustez con varias semillas) y simulador. Capa
+> de decisión (mochila) y app final en desarrollo (ver [Historial de versiones](#10-historial-de-versiones)).
 
 ---
 
@@ -55,7 +56,8 @@ archivo por año, con formatos y nombres de columnas distintos.
 | 2024 | `ckan_fp_2024_da.xlsx` | XLSX, hojas `Resumen` y `Data` | 2.0 (20-08-2026) | 348.274 |
 | 2025 | `ckan_fp_2025_da.xlsx` | XLSX, hojas `Resumen` y `Data` | 1.0 (01-10-2026) | 340.799 |
 
-El detalle (tamaño y *hash* SHA-256 de cada archivo) está en [`data/manifest.csv`](data/manifest.csv).
+El detalle (tamaño, *hash* SHA-256 y esquema detectado de cada archivo) está en
+[`data/manifest.csv`](data/manifest.csv).
 
 **Unidad de análisis:** una fila del archivo es establecimiento × fuente × contaminante. El modelo
 trabaja a nivel **fuente-año**, porque el 97% de las filas de una fuente corregida cambian juntas.
@@ -80,15 +82,19 @@ tendencias).
 
 ## 3. Pipeline y decisiones
 
-```
-python pipeline.py            # ETL -> tabla fuente-año -> controles (≈ 3,5 min)
-```
+Todo el código está en `trabajo_ml.py`, separado en secciones (`# %%`, se pueden correr como
+celdas en VS Code). Cada comando revisa que exista lo que deja el paso anterior y muestra cuánto
+tardó.
 
-| Paso | Script | Qué hace | Salida |
-|---|---|---|---|
-| ETL | `src/etl.py` + `reglas.yaml` | Lee cada archivo, detecta su esquema con las reglas de `reglas.yaml`, lo lleva al esquema común y registra cada limpieza | `data/processed/emisiones_<año>.parquet`, `data/manifest.csv`, `reports/etl_log.csv` |
-| Variables | `src/features.py` | Construye la etiqueta y las variables por fuente-año, sin información futura | `data/processed/fuente_anio.parquet` |
-| Controles | `src/checks.py` | Verifica esquema, llaves únicas, rango de la tasa de corrección y ausencia de fuga | mensaje OK o error |
+| Paso | Comando | Sección de `trabajo_ml.py` | Qué hace | Salida |
+|---|---|---|---|---|
+| ETL | `datos` | 1. Reglas de lectura · 2. ETL | Encuentra los archivos de `data/raw/` (año desde los datos, duplicados por SHA-256), detecta su esquema con las reglas de la sección 1, los lleva al esquema común y registra cada limpieza | `data/processed/emisiones_<año>.parquet`, `data/manifest.csv`, `reports/etl_log.csv` |
+| Variables | `datos` | 3. Tabla fuente-año | Construye la etiqueta y las variables por fuente-año, sin información futura | `data/processed/fuente_anio.parquet` |
+| Controles | `datos` | 4. Controles | Verifica esquema, llaves únicas, rango de la tasa de corrección y ausencia de fuga | mensaje OK o error |
+| Modelos | `modelos` | 5. Modelos | Compara reglas, dummy, logística, random forest, boosting y MLP; contrasta con los resultados esperados | `reports/scoreboard.csv`, `reports/contraste.csv`, `models/*.joblib` |
+| Autoencoder | `autoencoder` | 6. Autoencoder | Puntaje de rareza sin etiqueta y modelo final | `models/modelo_final.joblib`, `reports/autoencoder.csv` |
+| Evaluación | `evaluar` | 7. Evaluación | Segmentos, confirmación del MLP y robustez con 5 semillas | `reports/segmentos.csv`, `reports/confirmacion_mlp.csv`, `reports/robustez_semillas.csv` |
+| Simulador | `simulador` | 8. Simulador | Ejemplos en consola | — |
 
 ### Decisiones técnicas y metodológicas
 
@@ -97,21 +103,24 @@ python pipeline.py            # ETL -> tabla fuente-año -> controles (≈ 3,5 m
 | D1 | Unidad de predicción: fuente-año | El 97% de las filas de una fuente corregida cambian juntas; la revisión se hace por fuente o establecimiento, no por contaminante. |
 | D2 | Etiqueta: origen RUEA y emisión RETC menor que la declarada | Es lo que el MMA cambia; se usa tolerancia relativa 10⁻⁶ para no contar diferencias de redondeo. |
 | D3 | Excluir filas de origen normativo de la etiqueta | Son reemplazos por mediciones (impuestos verdes, termoeléctricas), no correcciones a la declaración. |
-| D4 | Esquema común con detección automática del formato | Los 7 archivos tienen 4 esquemas distintos; detectar por columnas permite agregar un año sin tocar el código. |
+| D4 | Esquema común con detección automática del formato | Los 7 archivos tienen 4 esquemas distintos; detectar por columnas, con las reglas de la sección 1 de `trabajo_ml.py`, permite agregar un año sin tocar el resto del código. |
 | D5 | Contaminantes con nombre canónico en inglés | 2019–2021 vienen en español y desde 2022 en inglés; se mapean las 16 grafías en español (15 contaminantes). |
 | D6 | Unificar categorías renombradas | Regiones con nombre distinto entre años, subtipos de grupo electrógeno que solo existen en 2022 y un error de tipeo ("Horno Rotarorio"); además, grafías que solo difieren en tildes se unen en la más frecuente. |
 | D7 | Descartar de la tabla fuente-año las filas de 2022 sin código de fuente (52.386, 20% del año) | Sin código no se pueden enlazar con otros años. Se conservan en el parquet del ETL. |
 | D8 | Coordenadas fuera de Chile se dejan nulas | 28 a 97 filas por año; no afectan la etiqueta. |
-| D9 | Variables solo con información disponible al declarar | Declaración del año y años anteriores. Nunca la emisión validada del mismo año (`src/checks.py` lo verifica). |
+| D9 | Variables solo con información disponible al declarar | Declaración del año y años anteriores. Nunca la emisión validada del mismo año (la sección 4 de `trabajo_ml.py` lo verifica). |
 | D10 | Separación temporal: entrenar con 2024, probar con 2025 | La variable "corregida el año anterior" necesita un año previo con etiqueta, que 2023 no tiene. 2023 se usa como historial y como chequeo sin esa variable. *Por validar con el profesor.* |
 | D11 | No versionar los archivos crudos; sí el manifiesto y los parquet procesados | Los crudos pesan hasta 118 MB (GitHub acepta máximo 100 MB por archivo). El SHA-256 del manifiesto permite verificar que se usó la misma versión. |
-| D12 | El archivo 2025 estaba duplicado en la carpeta; se usa uno | Ambas copias tienen el mismo SHA-256. |
+| D12 | El archivo 2025 estaba duplicado en la carpeta; se usa uno | Ambas copias tienen el mismo SHA-256. Desde v0.5 el ETL lo detecta solo y lo registra en la bitácora (`archivo_duplicado`). |
 | D13 | Usuario principal: la empresa que declara (o su consultora), no el MMA | El modelo aprende las reglas del MMA; al MMA, que ya las aplica, le aporta poco, pero a la empresa le permite anticiparse (sección 1). Todas las variables son información que la empresa ya tiene. |
 | D14 | Elegir el mejor modelo por la validación cruzada de 2024, no por la prueba de 2025 | Usar la prueba para elegir sería ajustar a los datos de prueba. |
 | D15 | Métrica principal: precisión promedio (AP), no exactitud | Solo ~9% de las fuentes se corrige; un modelo que nunca predice corrección acierta 91% y no sirve. |
 | D16 | Un solo modelo (boosting) para todas las fuentes, en vez de MLP para establecimientos nuevos | La ventaja del MLP apareció en la prueba 2025, pero no se repitió entre 2023 y 2024. |
 | D17 | Agregar el puntaje del autoencoder como variable del boosting | Mejora la validación cruzada de 2024 (criterio fijado de antemano) en 4 de 5 particiones; además aprovecha 2019–2022, que no tienen etiqueta. |
-| D18 | Reglas de lectura en `reglas.yaml`, fuera del código | Esquemas de columnas, sinónimos, nombres de contaminantes, regiones y tipos de fuente cambian entre años; se editan sin tocar Python. Los sinónimos permiten leer planillas con encabezados distintos. Se verificó que los 7 años producen exactamente los mismos parquet que antes del cambio. |
+| D18 | Reglas de lectura en un bloque de diccionarios al inicio de `trabajo_ml.py` (sección 1), fuera de la lógica | Esquemas de columnas, sinónimos, nombres de contaminantes, regiones y tipos de fuente cambian entre años; se editan ahí sin tocar el resto del código. Los sinónimos permiten leer planillas con encabezados distintos. Se descartó el YAML de v0.4.1 para tener un solo archivo de código y una dependencia menos (`pyyaml`); se verificó que los diccionarios son idénticos a `reglas.yaml` y que los 7 años producen la misma tabla fuente-año, salvo redondeo de máquina (sección 9). |
+| D19 | Descubrimiento automático de archivos (reemplaza `config.toml`) | El ETL revisa `data/raw/` y toma el año de cada archivo desde sus datos (la moda de la columna de año), así que el nombre del archivo no importa. Las copias se detectan por SHA-256 y se usa una. El SHA-256 y el año quedan en el manifiesto, para no volver a leer un Excel ya conocido. Si dos archivos distintos son del mismo año, se detiene antes de escribir nada. |
+| D20 | Un solo archivo de código, importable | La app (etapa siguiente) importa `trabajo_ml` y reutiliza la misma limpieza, las mismas variables, el autoencoder y el simulador, sin copiar código. Importarlo no lee datos ni entrena. |
+| D21 | Robustez con 5 semillas | Las decisiones D14 y D17 no dependen de la semilla. Con 5 semillas (42, 7, 13, 21, 99) y los hiperparámetros ya elegidos, el boosting supera al random forest en AP de validación cruzada en las 5 (0,909 ± 0,003 contra 0,895 ± 0,004), y boosting + autoencoder supera al boosting solo en 4 de 5 (0,911 ± 0,005) y es el mejor en la prueba 2025 en las 5 (0,900 ± 0,002). La ganancia del autoencoder en validación cruzada es chica (+0,002 en promedio), del orden de la variación entre semillas (sección 5). |
 
 ### Variables (36)
 
@@ -128,28 +137,27 @@ python pipeline.py            # ETL -> tabla fuente-año -> controles (≈ 3,5 m
 
 ```mermaid
 flowchart LR
-    A["Portal RETC (MMA)<br/>archivos anuales"] --> B["ETL<br/>src/etl.py + config.toml<br/>+ reglas.yaml"]
+    A["Portal RETC (MMA)<br/>archivos anuales"] --> B["ETL<br/>trabajo_ml.py §1 reglas<br/>+ §2 ETL"]
     B --> C[("Parquet por año<br/>manifiesto + bitácora")]
-    C --> D["Tabla fuente-año<br/>src/features.py"]
-    D --> E["Controles<br/>src/checks.py"]
-    C --> AE["Autoencoder<br/>src/autoencoder.py<br/>rareza sin etiqueta"]
-    D --> F["Modelos<br/>logística · RF · boosting · MLP"]
+    C --> D["Tabla fuente-año<br/>trabajo_ml.py §3"]
+    D --> E["Controles<br/>trabajo_ml.py §4"]
+    C --> AE["Autoencoder<br/>trabajo_ml.py §6<br/>rareza sin etiqueta"]
+    D --> F["Modelos §5 y evaluación §7<br/>logística · RF · boosting · MLP"]
     AE --> F
-    F --> S["Simulador<br/>src/simulador.py<br/>riesgo · SHAP · qué pasa si"]
+    F --> S["Simulador<br/>trabajo_ml.py §8<br/>riesgo · SHAP · qué pasa si"]
     F --> G["Decisión<br/>mochila con capacidad"]
     S --> H["Streamlit<br/>presentación + dashboard"]
     G --> H
 ```
 
-Listo: A a F, autoencoder y simulador (con un prototipo en Streamlit). En desarrollo: G y la app
-final H.
+Listo: A a F, autoencoder y simulador. En desarrollo: G y la app final H.
 
 ## 5. Modelos y validación
 
 ```
-python src/models.py     # ajuste y comparación (≈ 10 min con 2 núcleos)
-python src/evaluar.py    # desempeño por segmentos
-python src/confirmar_mlp.py   # repite la comparación en establecimientos nuevos, 2023 -> 2024
+python trabajo_ml.py modelos       # ajuste, comparación, contraste y scores 2025
+python trabajo_ml.py autoencoder   # rareza y modelo final
+python trabajo_ml.py evaluar       # segmentos, confirmación del MLP (2023 -> 2024) y robustez
 ```
 
 Entrenamiento: 31.340 fuentes de 2024 (9,5% corregidas). Ajuste de hiperparámetros con
@@ -167,7 +175,9 @@ combinaciones por modelo. Prueba: 30.813 fuentes de 2025 (9,1% corregidas), usad
 | Dummy (azar) | 0,095 | 0,091 | 0,500 | 9,5% |
 
 Detalle en [`reports/scoreboard.csv`](reports/scoreboard.csv) y curvas en
-[`reports/pr_curvas.png`](reports/pr_curvas.png).
+[`reports/pr_curvas.png`](reports/pr_curvas.png). Al final, `modelos` compara cada resultado con
+estos valores de referencia y marca con ⚠ las diferencias mayores a 0,002
+([`reports/contraste.csv`](reports/contraste.csv)).
 
 **Hallazgos:**
 
@@ -190,7 +200,7 @@ Detalle en [`reports/scoreboard.csv`](reports/scoreboard.csv) y curvas en
 ### Autoencoder: deep learning sin etiqueta
 
 ```
-python src/autoencoder.py
+python trabajo_ml.py autoencoder
 ```
 
 Una red neuronal (MLP 32-8-32) aprende a reconstruir la declaración de una fuente (emisiones por
@@ -207,13 +217,40 @@ etiqueta puede entrenarse con los años sin validación del MMA.
 **Modelo final: gradient boosting + autoencoder** (D17). Detalle en
 [`reports/autoencoder.csv`](reports/autoencoder.csv).
 
-## 6. Simulador y decisión
-
-### Simulador "Revisa tu declaración" (prototipo)
+### Robustez: ¿las decisiones dependen de la semilla?
 
 ```
-python src/simulador.py          # ejemplos en consola
-streamlit run app/simulador.py   # prototipo interactivo
+python trabajo_ml.py evaluar       # incluye la robustez (D21)
+```
+
+Con los hiperparámetros ya elegidos (no se repite la búsqueda), se repite la comparación con 5
+semillas (42, 7, 13, 21, 99). Con cada semilla cambian el `random_state` del modelo, las
+particiones de la validación cruzada 2024 (agrupada por establecimiento) y, en la variante con
+autoencoder, el entrenamiento del autoencoder (misma ventana 2019–2023). La semilla 42 reproduce
+exactamente el benchmark.
+
+| Modelo | AP validación cruzada 2024 | AP prueba 2025 | Mejor en validación cruzada | Mejor en prueba |
+|---|---|---|---|---|
+| Random forest | 0,895 ± 0,004 | 0,889 ± 0,002 | 0 de 5 semillas | 0 de 5 |
+| Gradient boosting | 0,909 ± 0,003 | 0,893 ± 0,004 | 1 de 5 | 0 de 5 |
+| **Gradient boosting + autoencoder** | 0,911 ± 0,005 | 0,900 ± 0,002 | 4 de 5 | 5 de 5 |
+
+Promedio ± desviación estándar entre las 5 semillas.
+
+- **D14 se mantiene:** el boosting supera al random forest en validación cruzada en las 5 semillas.
+- **D17 se mantiene:** boosting + autoencoder supera al boosting solo en validación cruzada en 4
+  de 5 semillas (en la semilla 99 queda bajo: 0,9058 contra 0,9090) y en la prueba 2025 en las 5.
+  La ganancia en validación cruzada es chica (+0,002 en promedio), del orden de la variación entre
+  semillas; en la prueba es algo mayor (+0,007).
+
+Detalle por semilla en [`reports/robustez_semillas.csv`](reports/robustez_semillas.csv).
+
+## 6. Simulador y decisión
+
+### Simulador "Revisa tu declaración"
+
+```
+python trabajo_ml.py simulador   # ejemplos en consola
 ```
 
 Para una fuente, el simulador muestra:
@@ -229,6 +266,9 @@ Para una fuente, el simulador muestra:
 
 Ejemplo: una caldera de agua caliente a diésel que declara 15 t/año de CO₂ tiene riesgo 0%. Si la
 misma declaración se hubiera ingresado ×1.000 (un error típico de kg a t), el riesgo sube a 100%.
+
+El prototipo en Streamlit de v0.4.1 no se trasladó a v0.5: la app se construye en la etapa
+siguiente, importando la clase `Simulador` de `trabajo_ml.py`.
 
 ### Capa de decisión
 
@@ -260,33 +300,66 @@ mochila), comparación de políticas y valor del modelo frente a reglas simples.
 
 Para agregar un año:
 
-1. Descargar el archivo del portal RETC y dejarlo en `data/raw/`.
-2. Agregar un bloque `[[archivos]]` en `config.toml`.
-3. Correr `python pipeline.py --anios <año>`: procesa solo ese año y reconstruye la tabla y los
-   controles (≈ 1,5 min).
+1. Descargar el archivo del portal RETC y dejarlo en `data/raw/` (con cualquier nombre).
+2. Correr `python trabajo_ml.py datos --anios <año>`: el ETL toma el año desde los datos, procesa
+   solo ese archivo y reconstruye la tabla y los controles.
 
-El ETL detecta el esquema por las columnas, según `reglas.yaml`. Si el MMA publica un formato
-nuevo, el ETL se detiene con un error que indica las columnas que faltan, en vez de producir datos
-incorrectos; basta con agregar el esquema, o los sinónimos, en `reglas.yaml`.
+No hay que configurar nada: el año sale de los datos y las copias idénticas se detectan por
+SHA-256 (D19). El ETL detecta el esquema por las columnas, según las reglas de la sección 1 de
+`trabajo_ml.py`. Si el MMA publica un formato nuevo, el ETL se detiene con un error que indica las
+columnas que faltan, en vez de producir datos incorrectos; basta con agregar el esquema, o los
+sinónimos, en la sección 1.
 
 ## 9. Cómo correrlo
 
 ```
 pip install -r requirements.txt
-python pipeline.py        # datos: ETL, tabla fuente-año y controles
-python src/models.py      # modelos: ajuste, comparación y scores 2025 (≈ 10–15 min)
-python src/evaluar.py     # desempeño por segmentos
-python src/autoencoder.py # puntaje de rareza y modelo final (usa lo que dejó models.py)
-streamlit run app/simulador.py
+python trabajo_ml.py datos [--anios 2025 ...]   # ETL + tabla fuente-año + controles
+python trabajo_ml.py modelos [--rapido]         # benchmark de los 7 modelos + contraste
+python trabajo_ml.py autoencoder                # rareza + modelo final
+python trabajo_ml.py evaluar                    # segmentos + confirmación MLP + robustez
+python trabajo_ml.py simulador                  # ejemplos del simulador en consola
+python trabajo_ml.py todo [--rapido]            # todo lo anterior, en orden
 ```
 
-El orden importa: `models.py` necesita `data/processed/fuente_anio.parquet` (lo genera
-`pipeline.py`) y `autoencoder.py` necesita el boosting y los scores que deja `models.py`. Con la
-semilla fija (42) los resultados deberían coincidir con los de la sección 5, salvo diferencias
-mínimas por versión de librerías o número de núcleos.
+Tiempos medidos con `python trabajo_ml.py todo` en un portátil Intel Core i5-1035G1 (7,7 GB de
+RAM), limitado a 2 núcleos como la corrida de referencia:
 
-Los archivos crudos no están en el repositorio (D11): hay que dejarlos en `data/raw/` con los
-nombres de `config.toml`.
+| Comando | Tiempo | Detalle |
+|---|---|---|
+| `datos` | 13 min 28 s | La primera vez lee los 7 archivos (≈ 1 min por Excel); después, los años ya conocidos se toman del manifiesto |
+| `modelos` | 28 min 22 s | Random forest ≈ 17 min, boosting ≈ 3 min |
+| `autoencoder` | 2 min 35 s | |
+| `evaluar` | 22 min 37 s | Robustez ≈ 21 min (≈ 4 min por semilla) |
+| `simulador` | 7 s | |
+| `todo` | 67 min 08 s | |
+
+El orden importa: `modelos` necesita `data/processed/fuente_anio.parquet` (lo genera `datos`),
+`autoencoder` necesita el boosting y los scores que deja `modelos`, y `evaluar` y `simulador`
+necesitan el modelo final que deja `autoencoder`. Si falta un paso previo, el comando se detiene y
+dice cuál correr. `--rapido` usa menos combinaciones de hiperparámetros, para probar el código;
+sus resultados no se comparan con los de referencia. Con la semilla fija (42) los resultados
+deberían coincidir con los de la sección 5, salvo diferencias mínimas por versión de librerías o
+número de núcleos.
+
+Los archivos crudos no están en el repositorio (D11): hay que dejarlos en `data/raw/`, con
+cualquier nombre (D19).
+
+**Verificación de v0.5 contra v0.4.1.** Se corrió `python trabajo_ml.py todo` con las mismas
+versiones de librerías que v0.4.1 (Python 3.13, pandas 3.0.5, numpy 2.5.3, scikit-learn 1.9.1,
+pyarrow 26.0.1, scipy 1.18.1, shap 0.54.1) y limitado a 2 núcleos. La tabla
+`fuente_anio.parquet` sale **idéntica salvo redondeo de máquina (diferencia máxima 1,8e-15)**: las
+columnas no numéricas, las emisiones declaradas (`decl_*`), las etiquetas y los conteos son
+idénticos; las columnas calculadas con `np.log1p` (`log_*` y las que dependen de ellas: razones
+entre contaminantes, CO₂ del establecimiento, cambio y desvío del CO₂) difieren en el último
+dígito, porque `log1p` sobre los mismos valores da otro último dígito según el procesador. No es
+una diferencia del código. Criterio usado: columnas no float, `decl_*`, etiquetas y conteos
+idénticos; columnas float con `np.allclose(nuevo, ref, rtol=0, atol=1e-12, equal_nan=True)`.
+Los modelos, el autoencoder y la evaluación reproducen los resultados de v0.4.1: boosting, random
+forest, MLP, autoencoder, reglas y dummy dan los mismos números, con los mismos hiperparámetros.
+Solo la regresión logística difiere, en a lo más 0,0006 (AP en establecimientos nuevos
+2023→2024: 0,6293 contra 0,6299), probablemente porque su optimizador es sensible a ese mismo
+redondeo; queda bajo la tolerancia de 0,002 y `reports/contraste.csv` no marca diferencias.
 
 ## 10. Historial de versiones
 
@@ -297,6 +370,7 @@ nombres de `config.toml`.
 | v0.3 | 29-11-2026 | Nuevo enfoque: la empresa que declara como usuaria principal (D13), con la justificación del impacto regulatorio. Comparación de modelos (`src/models.py`): dos reglas, dummy, logística, random forest, boosting y MLP con separación temporal; elegido el boosting (D14, D15). Evaluación por segmentos (`src/evaluar.py`) y confirmación entre años (`src/confirmar_mlp.py`): la ventaja del MLP en establecimientos nuevos no se repite, así que se usa el boosting para todo (D16). |
 | v0.4 | 29-11-2026 | Autoencoder (`src/autoencoder.py`) entrenado con 2019–2023 sin etiqueta: detecta correcciones solo (AP 0,435) y mejora al boosting como variable; modelo final boosting + autoencoder (D17). Simulador (`src/simulador.py`): riesgo, rareza, SHAP, comparación con fuentes parecidas y "¿qué pasa si…?", con prototipo en Streamlit (`app/simulador.py`). |
 | v0.4.1 | 02-12-2026 | Reglas de lectura del ETL en `reglas.yaml` (D18), con sinónimos de columnas para planillas con encabezados distintos; se verificó que los parquet no cambian. `src/features.py` separado en pasos (agregar por fuente-año e historial) para poder procesar una declaración nueva; la tabla fuente-año sale idéntica. |
+| v0.5 | 02-12-2026 | Todo el código en un solo archivo importable, `trabajo_ml.py`, con comandos `datos`, `modelos`, `autoencoder`, `evaluar`, `simulador` y `todo` (D20); desaparecen `config.toml`, `reglas.yaml`, `pipeline.py` y `src/`. Reglas de lectura como diccionarios en la sección 1 (D18) y sin `pyyaml`. Descubrimiento automático de archivos: año desde los datos y duplicados por SHA-256 (D19); el manifiesto agrega el esquema detectado. Una sola semilla para todo (también el fondo de SHAP del simulador). Contraste automático con los resultados esperados al final de `modelos`. Prueba de robustez con 5 semillas (D21). Se verificó contra v0.4.1: la tabla fuente-año es idéntica salvo redondeo de máquina (diferencia máxima 1,8e-15) y los modelos reproducen los resultados (contraste sin diferencias mayores a 0,002). |
 
 ## Referencias
 
