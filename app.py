@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import html
 import json
+from pathlib import Path
 
 import altair as alt
 import numpy as np
@@ -94,6 +95,8 @@ CSS = f"""
     content: "o arrástralo aquí · Excel o CSV, hasta {st.get_option('server.maxUploadSize')} MB"; font-size: .875rem; }}
 .frase {{ font-size: 1.15rem; line-height: 1.5; background: {C['superficie']};
     border: 1px solid {C['borde']}; border-radius: 10px; padding: 14px 18px; }}
+/* Logo en la cabecera del menú lateral: más alto que el tamaño "large" de st.logo */
+[data-testid="stSidebarLogo"] {{ height: 3.6rem; max-width: 100%; margin-top: 1.4rem; }}
 /* Streamlit fija todo el texto de graphviz en 0.6rem e ignora el fontsize del DOT: se devuelve
    (1 px del SVG = 1 pt del DOT, así el texto calza con las cajas que calculó graphviz) */
 [data-testid="stGraphVizChart"] svg g.node text {{ font-size: {LETRA_NODO}px; }}
@@ -977,6 +980,7 @@ def barra_lateral(paginas: dict) -> None:
 
 def main() -> None:
     st.markdown(CSS, unsafe_allow_html=True)
+    st.logo(str(Path(__file__).parent / "assets" / "logo_greenclaim.png"), size="large")
     paginas = {
         "subir": st.Page(pagina_subir, title="Subir declaración", icon=":material/upload_file:",
                          url_path="subir", default=True),
