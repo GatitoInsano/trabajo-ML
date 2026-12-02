@@ -3,6 +3,8 @@
 Gian del Valle · Vasco Ordóñez
 Machine Learning y Business Intelligence (4242012) · Universidad de Concepción · 2026-II
 
+App publicada: https://revisa-tu-declaracion.streamlit.app
+
 > **Estado (v0.6, 02-12-2026):** la lógica está en `trabajo_ml.py`: ETL (con las reglas de lectura
 > en su sección 1), tabla fuente-año, controles, comparación de modelos, autoencoder, evaluación
 > (incluida la robustez con varias semillas), simulador y, en la sección 10, la herramienta para la

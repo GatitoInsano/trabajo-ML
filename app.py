@@ -91,7 +91,7 @@ CSS = f"""
     content: "Elegir archivo"; font-size: .875rem; }}
 [data-testid="stFileUploaderDropzoneInstructions"] span {{ font-size: 0; }}
 [data-testid="stFileUploaderDropzoneInstructions"] span::after {{
-    content: "o arrástralo aquí · Excel o CSV, hasta 200 MB"; font-size: .875rem; }}
+    content: "o arrástralo aquí · Excel o CSV, hasta {st.get_option('server.maxUploadSize')} MB"; font-size: .875rem; }}
 .frase {{ font-size: 1.15rem; line-height: 1.5; background: {C['superficie']};
     border: 1px solid {C['borde']}; border-radius: 10px; padding: 14px 18px; }}
 /* Streamlit fija todo el texto de graphviz en 0.6rem e ignora el fontsize del DOT: se devuelve
