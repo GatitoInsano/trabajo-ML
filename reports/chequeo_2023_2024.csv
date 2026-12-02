@@ -1,0 +1,3 @@
+entrena,prueba,modelo,AP,prevalencia
+2023,2024,Gradient boosting sin historial de etiquetas,0.872303077424319,0.09460753031269943
+2024,2025,Gradient boosting sin historial de etiquetas,0.8764065262830355,0.09103300554960568

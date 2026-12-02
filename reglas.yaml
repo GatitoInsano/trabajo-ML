@@ -1,0 +1,250 @@
+# Reglas de lectura y limpieza del ETL.
+#
+# Todo lo que depende del formato de los archivos está aquí y no en el código: si el MMA
+# cambia un nombre de columna o aparece una grafía nueva, se edita este archivo y se vuelve
+# a correr `python pipeline.py --anios <año>`. Lo leen src/etl.py y la app.
+#
+# Las claves se comparan sin tildes, sin mayúsculas y sin espacios extra, salvo en
+# `esquemas`, donde los nombres de columna son exactos.
+
+# Esquema común: cada archivo se lleva a estas columnas (ver src/etl.py).
+# `minimas` son las que necesita el modelo; sin ellas no se puede calcular el riesgo.
+minimas: [fuente, tipo_fuente, contaminante, declarado_t]
+recomendadas: [anio, id_vu, establecimiento, razon_social, combustible_1, combustible_2,
+               em_comb1, em_comb2, em_proc, rubro, region]
+
+# ------------------------------------------------------------------------------------
+# Esquemas conocidos (archivos publicados por el MMA). Se prueban en este orden; un
+# archivo es de un esquema si trae todas las columnas de `detectar_si`.
+# `columnas` mapea nombre original -> nombre común.
+# ------------------------------------------------------------------------------------
+esquemas:
+  fp:
+    descripcion: "RETC 2023 en adelante: emisión declarada (RUEA) y validada (MMA)"
+    detectar_si: [emision_retc]
+    columnas:
+      "año": anio
+      id_vu: id_vu
+      razon_social: razon_social
+      rut_razon_social: rut
+      nombre_establecimiento: establecimiento
+      rubro: rubro
+      rubro_id: rubro_id
+      ciiu4: ciiu4
+      ciiu4_id: ciiu4_cod
+      ciiu6: ciiu6
+      ciiu6_id: ciiu6_cod
+      region: region
+      provincia: provincia
+      comuna: comuna
+      codigo_unico_territorial: cod_comuna
+      latitud: lat
+      longitud: lon
+      codigo_fuente: fuente
+      source_id: fuente_ruea_id
+      tipo_fuente: tipo_fuente
+      combustible_primario: combustible_1
+      ccf8_primario: ccf8_1
+      combustible_secundario: combustible_2
+      ccf8_secundario: ccf8_2
+      ccf8_procesos: ccf8_proc
+      contaminante: contaminante
+      emision_combustible_primario: em_comb1
+      emision_combustible_secundario: em_comb2
+      emision_procesos: em_proc
+      emision_total: declarado_t
+      emision_retc: retc_t
+      origen_data: origen
+
+  ruea2022:
+    descripcion: "RUEA 2022: con tipo_dato_retc, sin emisión validada"
+    detectar_si: [tipo_dato_retc]
+    columnas:
+      "año": anio
+      id_vu: id_vu
+      razon_social: razon_social
+      rut: rut
+      nombre_establecimiento: establecimiento
+      ciiu6_id: ciiu6_cod
+      ciiu6: ciiu6
+      ciiu4_id: ciiu4_cod
+      ciiu4: ciiu4
+      rubro: rubro
+      rubro_id: rubro_id
+      region: region
+      provincia: provincia
+      comuna: comuna
+      id_comuna: cod_comuna
+      latitud: lat
+      longitud: lon
+      tipo_fuente: tipo_fuente
+      codigo_fuente: fuente
+      ccf8_primario: ccf8_1
+      combustible_primario: combustible_1
+      ccf8_secundario: ccf8_2
+      combustible_secundario: combustible_2
+      ccf8_procesos: ccf8_proc
+      contaminante: contaminante
+      emision_primario: em_comb1
+      emision_secundario: em_comb2
+      emision_materia_prima: em_proc
+      cantidad_toneladas: declarado_t
+      sistema: origen
+      tipo_dato_retc: tipo_dato_retc
+
+  efp2020:
+    descripcion: "RETC 2020: CSV con códigos CCF8 en mayúscula"
+    detectar_si: [CCF8_primario]
+    columnas:
+      "año": anio
+      razon_social: razon_social
+      rut_razon_social: rut
+      nombre_establecimiento: establecimiento
+      id_vu: id_vu
+      ciiu4: ciiu4
+      id_ciiu4: ciiu4_cod
+      ciiu6: ciiu6
+      id_ciiu6: ciiu6_cod
+      rubro_vu: rubro
+      id_rubro_vu: rubro_id
+      region: region
+      provincia: provincia
+      comuna: comuna
+      id_comuna: cod_comuna
+      latitud: lat
+      longitud: lon
+      cantidad_toneladas: declarado_t
+      fuente_emisora_general: fuente_general
+      tipo_fuente: tipo_fuente
+      id_fuente_emisora: fuente
+      combustible_primario: combustible_1
+      CCF8_primario: ccf8_1
+      contaminante: contaminante
+      emision_primario: em_comb1
+      combustible_secundario: combustible_2
+      CCF8_secundario: ccf8_2
+      emision_secundario: em_comb2
+      CCF8_materia_prima: ccf8_proc
+      emision_materia_prima: em_proc
+      sistema: origen
+
+  efp:
+    descripcion: "RETC 2019 y 2021"
+    detectar_si: [id_fuente_emisora, contaminantes]
+    columnas:
+      "año": anio
+      razon_social: razon_social
+      rut_razon_social: rut
+      nombre_establecimiento: establecimiento
+      id_vu: id_vu
+      ciiu4: ciiu4
+      id_ciiu4: ciiu4_cod
+      ciiu6: ciiu6
+      id_ciiu6: ciiu6_cod
+      rubro_vu: rubro
+      id_rubro_vu: rubro_id
+      region: region
+      provincia: provincia
+      comuna: comuna
+      id_comuna: cod_comuna
+      latitud: lat
+      longitud: lon
+      cantidad_toneladas: declarado_t
+      contaminantes: contaminante
+      fuente_emisora_general: fuente_general
+      tipo_fuente: tipo_fuente
+      id_fuente_emisora: fuente
+      combustible_primario: combustible_1
+      emision_primario: em_comb1
+      combustible_secundario: combustible_2
+      emision_secundario: em_comb2
+      emision_materia_prima: em_proc
+      sistema: origen
+
+# ------------------------------------------------------------------------------------
+# Sinónimos: para archivos que no son de un esquema conocido (planilla propia de la
+# empresa). Además de estos, cuenta como sinónimo cualquier nombre que aparezca en los
+# esquemas de arriba y el propio nombre común.
+# ------------------------------------------------------------------------------------
+sinonimos:
+  anio: ["año", "ano", "year", "periodo", "año declaración"]
+  id_vu: ["id ventanilla", "id establecimiento", "codigo establecimiento vu"]
+  razon_social: ["empresa", "titular", "razón social"]
+  rut: ["rut empresa", "rut titular"]
+  establecimiento: ["establecimiento", "planta", "nombre planta", "instalacion"]
+  fuente: ["codigo fuente", "código de fuente", "id fuente", "fuente", "codigo_fuente_emisora"]
+  tipo_fuente: ["tipo de fuente", "tipo fuente", "equipo", "tipo equipo"]
+  combustible_1: ["combustible", "combustible principal", "combustible 1"]
+  combustible_2: ["combustible 2", "combustible alternativo"]
+  contaminante: ["contaminante", "parametro", "compuesto", "pollutant"]
+  em_comb1: ["emision combustible", "emisión combustible primario"]
+  em_comb2: ["emision combustible 2", "emisión combustible secundario"]
+  em_proc: ["emision proceso", "emisión de procesos", "emision materia prima"]
+  declarado_t: ["emision", "emisión", "emision total", "emisión (t/año)", "toneladas",
+                "emision declarada", "cantidad (t)"]
+  retc_t: ["emision validada", "emisión validada"]
+  rubro: ["sector", "rubro vu"]
+  region: ["región"]
+  comuna: ["comuna"]
+
+# ------------------------------------------------------------------------------------
+# Valores
+# ------------------------------------------------------------------------------------
+nulos: ["", "-", "--", "null", "none", "nan", "s/i", "n/a"]
+
+# Contaminantes: 2019–2021 vienen en español; desde 2022, en inglés. Se lleva todo al
+# nombre en inglés. Los nombres en inglés se reconocen solos.
+contaminantes:
+  "monóxido de carbono": "Carbon monoxide"
+  "monoxido de carbono (co)": "Carbon monoxide"
+  "mercurio": "Mercury"
+  "dióxido de carbono (co2)": "Carbon dioxide"
+  "dióxido de carbono": "Carbon dioxide"
+  "co2": "Carbon dioxide"
+  "co": "Carbon monoxide"
+  "benceno": "Benzene"
+  "nox": "Nitrogen oxides (NOx)"
+  "óxidos de nitrógeno": "Nitrogen oxides (NOx)"
+  "tolueno / metil benceno / toluol / fenilmetano": "Toluene"
+  "tolueno": "Toluene"
+  "dióxido de azufre (so2)": "Sulfur dioxide"
+  "so2": "Sulfur dioxide"
+  "mp2,5": "PM2.5, primary"
+  "mp2.5": "PM2.5, primary"
+  "mp10": "PM10, primary"
+  "mp": "PM, primary"
+  "material particulado": "PM, primary"
+  "plomo": "Lead"
+  "arsénico": "Arsenic"
+  "nitrógeno amoniacal (o nh3)": "Ammonia"
+  "amoniaco": "Ammonia"
+  "compuestos orgánicos volátiles": "Volatile organic compounds (VOC)"
+  "cov": "Volatile organic compounds (VOC)"
+  "dibenzoparadioxinas policloradas y furanos (pcdd/f)": "PCDD-F"
+  "metano": "Methane"
+  "ch4": "Methane"
+  "óxido nitroso": "Nitrous oxide"
+  "n2o": "Nitrous oxide"
+
+contaminantes_canonicos: ["Carbon monoxide", "Mercury", "Carbon dioxide", "Benzene",
+  "Nitrogen oxides (NOx)", "Toluene", "Sulfur dioxide", "Sulfur oxides (SOx)",
+  "PM2.5, primary", "PM10, primary", "Lead", "Arsenic", "Ammonia",
+  "Volatile organic compounds (VOC)", "PM, primary", "PCDD-F", "Methane", "Nitrous oxide"]
+
+# Categorías renombradas entre años (las diferencias solo de tildes o mayúsculas se
+# resuelven después, en features.py, con la grafía más frecuente).
+regiones:
+  "Metropolitana": "Metropolitana de Santiago"
+  "O'Higgins": "Libertador Gral. Bernardo O'Higgins"
+  "Magallanes": "Magallanes y de la Antártica Chilena"
+  "Aysén del Gral. Carlos Ibañez del Campo": "Aysén del Gral. Carlos Ibáñez del Campo"
+
+tipos_fuente:
+  "Grupo Electrógeno IV": "Grupo Electrógeno"     # subtipos que solo aparecen en 2022
+  "Grupo Electrógeno IVSP": "Grupo Electrógeno"
+  "Horno Rotarorio": "Horno Rotatorio"            # error de tipeo
+
+# Coordenadas válidas (Chile continental e insular)
+coordenadas:
+  lat: [-56, -17]
+  lon: [-110, -66]

@@ -1,0 +1,45 @@
+anio,paso,filas,detalle
+2019,lectura,183819,Esquema detectado: efp.
+2019,renombre_region,73352,Se unifican: ['Metropolitana'].
+2019,renombre_tipo_fuente,22,Se unifican: ['Horno Rotarorio'].
+2019,contaminante_traducido,183819,Nombre llevado al nombre canónico en inglés.
+2019,coordenada_fuera_rango,52,Coordenadas fuera de Chile: se dejan nulas.
+2019,salida,183819,Filas escritas en el parquet del año.
+2020,lectura,217609,Esquema detectado: efp2020.
+2020,renombre_region,86481,Se unifican: ['Metropolitana'].
+2020,renombre_tipo_fuente,22,Se unifican: ['Horno Rotarorio'].
+2020,sin_contaminante,16,Filas sin contaminante: se eliminan.
+2020,contaminante_traducido,217593,Nombre llevado al nombre canónico en inglés.
+2020,declarado_nulo,191,Emisión declarada vacía: se conserva como nulo.
+2020,coordenada_fuera_rango,75,Coordenadas fuera de Chile: se dejan nulas.
+2020,salida,217593,Filas escritas en el parquet del año.
+2021,lectura,219513,Esquema detectado: efp.
+2021,renombre_region,102844,"Se unifican: ['Magallanes', 'Metropolitana', ""O'Higgins""]."
+2021,renombre_tipo_fuente,22,Se unifican: ['Horno Rotarorio'].
+2021,contaminante_traducido,219513,Nombre llevado al nombre canónico en inglés.
+2021,coordenada_fuera_rango,61,Coordenadas fuera de Chile: se dejan nulas.
+2021,salida,219513,Filas escritas en el parquet del año.
+2022,lectura,258901,Esquema detectado: ruea2022.
+2022,renombre_region,7024,Se unifican: ['Aysén del Gral. Carlos Ibañez del Campo'].
+2022,renombre_tipo_fuente,86749,"Se unifican: ['Grupo Electrógeno IV', 'Grupo Electrógeno IVSP']."
+2022,fuente_sin_codigo,52386,"Filas sin código de fuente: se conservan, pero no se pueden enlazar con otros años."
+2022,coordenada_fuera_rango,28,Coordenadas fuera de Chile: se dejan nulas.
+2022,salida,258901,Filas escritas en el parquet del año.
+2023,lectura,339543,Esquema detectado: fp.
+2023,renombre_region,8689,Se unifican: ['Aysén del Gral. Carlos Ibañez del Campo'].
+2023,renombre_tipo_fuente,28,Se unifican: ['Horno Rotarorio'].
+2023,declarado_nulo,309,Emisión declarada vacía: se conserva como nulo.
+2023,coordenada_fuera_rango,97,Coordenadas fuera de Chile: se dejan nulas.
+2023,salida,339543,Filas escritas en el parquet del año.
+2024,lectura,348274,Esquema detectado: fp.
+2024,renombre_region,9198,Se unifican: ['Aysén del Gral. Carlos Ibañez del Campo'].
+2024,renombre_tipo_fuente,28,Se unifican: ['Horno Rotarorio'].
+2024,declarado_nulo,367,Emisión declarada vacía: se conserva como nulo.
+2024,coordenada_fuera_rango,73,Coordenadas fuera de Chile: se dejan nulas.
+2024,salida,348274,Filas escritas en el parquet del año.
+2025,lectura,340799,Esquema detectado: fp.
+2025,renombre_region,9293,Se unifican: ['Aysén del Gral. Carlos Ibañez del Campo'].
+2025,renombre_tipo_fuente,28,Se unifican: ['Horno Rotarorio'].
+2025,declarado_nulo,375,Emisión declarada vacía: se conserva como nulo.
+2025,coordenada_fuera_rango,49,Coordenadas fuera de Chile: se dejan nulas.
+2025,salida,340799,Filas escritas en el parquet del año.

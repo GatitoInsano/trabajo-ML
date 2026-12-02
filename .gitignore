@@ -1,0 +1,9 @@
+# Archivos crudos del MMA: pesan hasta 118 MB (ver D11 en el README)
+data/raw/*
+!data/raw/LEEME.md
+
+__pycache__/
+*.pyc
+.venv/
+.ipynb_checkpoints/
+scratch/
